@@ -1,0 +1,25 @@
+diff --git a/drivers/clk/samsung/clk-exynos7.c b/drivers/clk/samsung/clk-exynos7.c
+index fe0fa5bdb..21dbf9dc2 100644
+--- a/drivers/clk/samsung/clk-exynos7.c
++++ b/drivers/clk/samsung/clk-exynos7.c
+@@ -334,10 +334,18 @@ static const struct samsung_div_clock top0_div_clks[] __initconst = {
+ };
+ 
+ static const struct samsung_gate_clock top0_gate_clks[] __initconst = {
++	/*
++	 * The PERIC clock units hang the bus when their registers are reached
++	 * with the interface clock gated, and nothing claims these two until a
++	 * PERIC driver probes, which is too late for late_init to disable the
++	 * unused ones. Observed on Exynos 7420.
++	 */
+ 	GATE(CLK_ACLK_PERIC0_66, "aclk_peric0_66", "dout_aclk_peric0_66",
+-		ENABLE_ACLK_TOP03, 20, CLK_SET_RATE_PARENT, 0),
++		ENABLE_ACLK_TOP03, 20,
++		CLK_SET_RATE_PARENT | CLK_IS_CRITICAL, 0),
+ 	GATE(CLK_ACLK_PERIC1_66, "aclk_peric1_66", "dout_aclk_peric1_66",
+-		ENABLE_ACLK_TOP03, 12, CLK_SET_RATE_PARENT, 0),
++		ENABLE_ACLK_TOP03, 12,
++		CLK_SET_RATE_PARENT | CLK_IS_CRITICAL, 0),
+ 
+ 	GATE(CLK_SCLK_SPDIF, "sclk_spdif", "dout_sclk_spdif",
+ 		ENABLE_SCLK_TOP0_PERIC0, 4, CLK_SET_RATE_PARENT, 0),

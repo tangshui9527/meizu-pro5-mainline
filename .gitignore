@@ -1,0 +1,18 @@
+# Private working record: this repository publishes the port, not the workspace.
+AGENTS.md
+
+# Reference material and this device's backups stay local.
+/ref/
+/private/
+
+# The kernel tree is rebuilt from patches/ on the upstream tag.
+/linux/
+/linux-objects/
+
+# Build output and images.
+/out/
+*.img
+*.dtb
+*.cpio.gz
+
+.DS_Store

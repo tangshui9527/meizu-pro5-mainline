@@ -1,0 +1,182 @@
+#!/bin/sh
+# PID 1 of the Meizu Pro 5 (M576) mainline Linux test initramfs.
+#
+# The board has neither a usable screen nor an accessible UART, so USB
+# device mode is the only way in. One USB configuration offers a network
+# interface and a serial console (/dev/ttyGS0):
+#
+#   gadget=ncm    NCM network on usb0, 172.16.42.1/24 (the default)
+#   gadget=rndis  RNDIS network on usb0, 172.16.43.1/24
+#
+# macOS, current Linux and Windows 11 all have an NCM driver; macOS has none
+# for RNDIS. A DHCP server runs on the network interface, so a host that is
+# set to DHCP gets an address by itself; a host with a static address works
+# too. The host side is then 172.16.42.2 (NCM) or 172.16.43.2 (RNDIS).
+#
+# Both ways in give a root shell without a password: this is a bring-up image
+# for a cable that goes nowhere else.
+#
+# Nothing here may take PID 1 down, so there is no "set -e" and every step
+# that can fail reports through the kernel log instead.
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+# Progress goes to the kernel log: it reaches the host as soon as the serial
+# console connects, and it is kept by pstore across a warm reset.
+log() {
+	echo "<6>pro5-init: $*" > /dev/kmsg 2>/dev/null
+}
+
+# w FILE VALUE: write a configfs attribute, and say so when it fails.
+w() {
+	echo "$2" > "$1" 2>/dev/null || log "write failed: $1"
+}
+
+busybox --install -s /bin 2>/dev/null
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run /tmp
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp -o mode=1777
+mount -t tmpfs tmpfs /run
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+hostname pro5 2>/dev/null
+
+# Kernel log so far, a live copy from here on, and whatever the previous boot
+# left in pstore. Whether this busybox has "dmesg -w" is not known in
+# advance, so the follower is checked on after a moment and replaced by one
+# that reads /dev/kmsg if it has already exited.
+dmesg > /tmp/dmesg.boot.log 2>/dev/null
+dmesg -w >> /tmp/dmesg.log 2>/dev/null &
+DMESG_PID=$!
+sleep 1
+if ! kill -0 "$DMESG_PID" 2>/dev/null; then
+	log "this busybox has no dmesg -w; following /dev/kmsg instead"
+	cat /dev/kmsg >> /tmp/dmesg.log 2>/dev/null &
+fi
+mkdir -p /sys/fs/pstore /tmp/pstore
+if mount -t pstore pstore /sys/fs/pstore 2>/dev/null; then
+	cp /sys/fs/pstore/* /tmp/pstore/ 2>/dev/null
+fi
+
+MODE=ncm
+for arg in $(cat /proc/cmdline 2>/dev/null); do
+	case "$arg" in
+	gadget=ncm | gadget=rndis) MODE=${arg#gadget=} ;;
+	esac
+done
+case "$MODE" in
+ncm) NET_IP=172.16.42.1; HOST_IP=172.16.42.2 ;;
+rndis) NET_IP=172.16.43.1; HOST_IP=172.16.43.2 ;;
+esac
+log "started: $(cat /proc/version 2>/dev/null)"
+log "cmdline: $(cat /proc/cmdline 2>/dev/null)"
+log "usb gadget mode: $MODE, device $NET_IP/24, host $HOST_IP"
+
+CONFIG=/sys/kernel/config
+G=$CONFIG/usb_gadget/pro5
+UDC=
+NET_IF=
+
+mount -t configfs none "$CONFIG" 2>/dev/null || log "configfs could not be mounted"
+
+if [ -d "$CONFIG/usb_gadget" ]; then
+	mkdir -p "$G"
+	w "$G/idVendor" 0x1d6b
+	w "$G/idProduct" 0x0104
+	w "$G/bcdUSB" 0x0200
+	w "$G/bcdDevice" 0x0100
+	mkdir -p "$G/strings/0x409"
+	w "$G/strings/0x409/manufacturer" "Meizu"
+	w "$G/strings/0x409/product" "Pro 5 mainline Linux"
+	w "$G/strings/0x409/serialnumber" "m86-mainline"
+
+	mkdir -p "$G/configs/c.1/strings/0x409"
+	w "$G/configs/c.1/MaxPower" 500
+	w "$G/configs/c.1/strings/0x409/configuration" "$MODE network and serial console"
+
+	# Network function. The kernel picks usb0 on its own if ifname is not
+	# supported; the name is read back below either way.
+	mkdir -p "$G/functions/$MODE.usb0" 2>/dev/null || log "cannot create the $MODE function"
+	w "$G/functions/$MODE.usb0/dev_addr" 02:4d:45:49:5a:55
+	w "$G/functions/$MODE.usb0/host_addr" 02:4d:45:49:5a:56
+	echo usb0 > "$G/functions/$MODE.usb0/ifname" 2>/dev/null
+	ln -sf "$G/functions/$MODE.usb0" "$G/configs/c.1/" 2>/dev/null || log "cannot link $MODE into the configuration"
+
+	# Serial console function
+	mkdir -p "$G/functions/acm.usb0" 2>/dev/null || log "cannot create the acm function"
+	ln -sf "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null || log "cannot link acm into the configuration"
+
+	# The controller registers late if its probe was deferred, so wait for it.
+	i=0
+	UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	while [ -z "$UDC" ] && [ "$i" -lt 60 ]; do
+		sleep 1
+		i=$((i + 1))
+		UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	done
+	if [ -n "$UDC" ]; then
+		if echo "$UDC" > "$G/UDC" 2>/dev/null; then
+			log "gadget bound to UDC $UDC after ${i}s"
+		else
+			log "binding the gadget to UDC $UDC failed"
+		fi
+	else
+		log "no UDC after 60s: the USB controller driver did not probe"
+	fi
+
+	NET_IF=$(cat "$G/functions/$MODE.usb0/ifname" 2>/dev/null)
+	[ -n "$NET_IF" ] && ifconfig "$NET_IF" "$NET_IP" netmask 255.255.255.0 up \
+		&& log "$NET_IF: $NET_IP/24, host side $HOST_IP"
+else
+	log "no USB gadget support in the kernel: usb_gadget is missing from configfs"
+fi
+
+# DHCP on the network interface, for hosts that are set to take an address.
+# udhcpd binds to the interface, so it is started once that exists, and
+# again if it dies. The last addresses of the subnet go to DHCP clients;
+# host .2 stays free for a host with a static address.
+cat > /etc/udhcpd.conf <<EOF
+interface $NET_IF
+start ${NET_IP%.*}.10
+end ${NET_IP%.*}.20
+max_leases 10
+lease_file /tmp/udhcpd.leases
+pidfile /tmp/udhcpd.pid
+opt router $NET_IP
+opt subnet 255.255.255.0
+opt lease 300
+EOF
+(
+	n=0
+	while [ -z "$NET_IF" ] || ! ifconfig "$NET_IF" >/dev/null 2>&1; do
+		sleep 1
+		n=$((n + 1))
+		[ "$n" -lt 120 ] || exit 0
+	done
+	while :; do
+		udhcpd /etc/udhcpd.conf >/dev/null 2>&1
+		sleep 2
+	done
+) &
+
+if telnetd -p 23 -l /bin/sh 2>/dev/null; then
+	log "telnetd listening on port 23: root shell, no password"
+else
+	log "telnetd could not be started"
+fi
+
+# Root shell on the USB serial console. It starts when a host opens the port
+# and starts over whenever that host closes it.
+while :; do
+	if [ -c /dev/ttyGS0 ]; then
+		while [ "$(cat /sys/class/tty/ttyGS0/carrier 2>/dev/null)" != "1" ]; do
+			sleep 1
+		done
+		printf '\n=== Meizu Pro 5 (M576) mainline Linux: root shell ===\n' > /dev/ttyGS0 2>/dev/null
+		setsid cttyhack /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1
+	fi
+	sleep 2
+done

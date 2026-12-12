@@ -1,0 +1,272 @@
+diff --git a/arch/arm64/boot/dts/exynos/Makefile b/arch/arm64/boot/dts/exynos/Makefile
+index 8c48ce2e0..6ed34c76f 100644
+--- a/arch/arm64/boot/dts/exynos/Makefile
++++ b/arch/arm64/boot/dts/exynos/Makefile
+@@ -7,6 +7,7 @@ dtb-$(CONFIG_ARCH_EXYNOS) += \
+ 	exynos5433-tm2.dtb		\
+ 	exynos5433-tm2e.dtb		\
+ 	exynos7-espresso.dtb		\
++	exynos7420-meizu-pro5.dtb	\
+ 	exynos7870-a2corelte.dtb	\
+ 	exynos7870-j5y17lte.dtb		\
+ 	exynos7870-j6lte.dtb		\
+diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
+new file mode 100644
+index 000000000..50fc53642
+--- /dev/null
++++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
+@@ -0,0 +1,136 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Meizu Pro 5 (M576 / m86) device tree source
++ *
++ * Samsung sold this SoC as "Exynos 7" and that is the name upstream uses for
++ * it, so the SoC level is exynos7.dtsi; exynos7420 is listed as a fallback
++ * compatible because that is the name every other project and the vendor
++ * sources use.
++ */
++
++/dts-v1/;
++#include "exynos7.dtsi"
++
++/ {
++	model = "Meizu Pro 5";
++	compatible = "meizu,m86", "samsung,exynos7420", "samsung,exynos7";
++
++	aliases {
++		serial0 = &serial_2;
++	};
++
++	chosen {
++		stdout-path = &serial_2;
++		/*
++		 * The bootloader passes the kernel command line through
++		 * /chosen/bootargs and ignores the one in the boot image header.
++		 *
++		 * UART2 is the debug UART, but the board does not expose it; it is
++		 * still the last console so that it takes /dev/console, while
++		 * ttyGS0 forwards the kernel log over USB once the gadget is up.
++		 *
++		 * The remaining options keep the first boot away from the parts
++		 * of this SoC that are known to hang without a serial line to
++		 * show for it; each one is listed in docs/tech-debt.md with what
++		 * it takes to remove it.
++		 */
++		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 console=ttySAC0,115200n8 ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off";
++	};
++
++	memory@40000000 {
++		device_type = "memory";
++		/*
++		 * 3 GiB of DRAM start at 0x40000000. The vendor firmware carves
++		 * the top of it into media and modem heaps, the first of them at
++		 * 0xe1000000 (mipi_lli, shared with the modem), and additionally
++		 * memreserves 0xf9900000-0xffffffff. Stay below the first heap.
++		 */
++		reg = <0x0 0x40000000 0x0 0xa1000000>;
++	};
++
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		ramoops@60000000 {
++			compatible = "ramoops";
++			reg = <0x0 0x60000000 0x0 0x100000>;
++			record-size = <0x40000>;
++			console-size = <0x40000>;
++		};
++	};
++};
++
++/* exynos7.dtsi only describes the A57 cluster; the SoC has four A53 as well. */
++&{/cpus} {
++	cpu_apollo0: cpu@100 {
++		device_type = "cpu";
++		compatible = "arm,cortex-a53";
++		reg = <0x100>;
++		enable-method = "psci";
++	};
++
++	cpu_apollo1: cpu@101 {
++		device_type = "cpu";
++		compatible = "arm,cortex-a53";
++		reg = <0x101>;
++		enable-method = "psci";
++	};
++
++	cpu_apollo2: cpu@102 {
++		device_type = "cpu";
++		compatible = "arm,cortex-a53";
++		reg = <0x102>;
++		enable-method = "psci";
++	};
++
++	cpu_apollo3: cpu@103 {
++		device_type = "cpu";
++		compatible = "arm,cortex-a53";
++		reg = <0x103>;
++		enable-method = "psci";
++	};
++};
++
++&fin_pll {
++	clock-frequency = <24000000>;
++};
++
++&{/timer} {
++	/*
++	 * The Exynos 7420 boot chain is known to enter the kernel at EL1
++	 * without programming CNTVOFF_EL2, which leaves every CPU reading a
++	 * different CNTVCT. The physical counter has no such offset, and the
++	 * non-secure physical timer is valid on any firmware, so use both.
++	 * The stock tree also gives the counter rate here.
++	 */
++	arm,cpu-registers-not-fw-configured;
++	clock-frequency = <24000000>;
++};
++
++&serial_2 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart2_data>;
++};
++
++/*
++ * Device role only: USB network is the debug channel. USB 2.0 high-speed is
++ * enough for it and avoids the USB 3 PHY path until that has been exercised
++ * on this board.
++ */
++&{/soc@0/usb@15400000/usb@0} {
++	dr_mode = "peripheral";
++	maximum-speed = "high-speed";
++};
++
++/*
++ * Left disabled until the TMU has been shown to read sensibly on this board:
++ * a bogus reading would trip the 115 C critical threshold and power the
++ * board off. There is no battery thermistor zone in exynos7.dtsi, so nothing
++ * here depends on a battery being present.
++ */
++&tmuctrl_0 {
++	status = "disabled";
++};
+diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
+new file mode 100644
+index 000000000..85c31a9f1
+--- /dev/null
++++ b/arch/arm64/configs/pro5_headless_defconfig
+@@ -0,0 +1,112 @@
++# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
++#
++# The kernel and the BusyBox initramfs are packed into a boot image whose
++# partition is 24 MiB, and USB network is the only I/O channel the board
++# offers, so everything else that is not needed for that is left out.
++
++CONFIG_SYSVIPC=y
++CONFIG_POSIX_MQUEUE=y
++CONFIG_NO_HZ_IDLE=y
++CONFIG_HIGH_RES_TIMERS=y
++CONFIG_CGROUPS=y
++CONFIG_IKCONFIG=y
++CONFIG_IKCONFIG_PROC=y
++CONFIG_KALLSYMS=y
++CONFIG_KALLSYMS_ALL=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_RD_GZIP=y
++CONFIG_SMP=y
++CONFIG_NR_CPUS=8
++
++# Platform. CONFIG_EFI must stay off: with a built-in device tree the blob
++# from the bootloader is replaced, and that is the one the EFI stub edits.
++CONFIG_ARCH_EXYNOS=y
++CONFIG_BUILTIN_DTB=y
++CONFIG_BUILTIN_DTB_NAME="exynos/exynos7420-meizu-pro5"
++# CONFIG_EFI is not set
++# CONFIG_VIRTUALIZATION is not set
++# CONFIG_COMPAT is not set
++CONFIG_PM=y
++CONFIG_PM_GENERIC_DOMAINS=y
++# CONFIG_SUSPEND is not set
++# CONFIG_CPU_IDLE is not set
++# CONFIG_CPU_FREQ is not set
++# CONFIG_KEXEC is not set
++
++# Clock and timer quirks of this SoC
++CONFIG_ARCH_TIMER_REGISTERS_NOT_FW_CONFIGURED=y
++CONFIG_COMMON_CLK_SAMSUNG=y
++CONFIG_EXYNOS_ARM64_COMMON_CLK=y
++CONFIG_PINCTRL_EXYNOS_ARM64=y
++CONFIG_MFD_SYSCON=y
++CONFIG_EXYNOS_PM_DOMAINS=y
++# CONFIG_EXYNOS_THERMAL is not set
++
++# The other Exynos drivers that default to on have no use here
++# CONFIG_EXYNOS_AUDSS_CLK_CON is not set
++# CONFIG_EXYNOS_CLKOUT is not set
++# CONFIG_EXYNOS_USI is not set
++# CONFIG_EXYNOS_CHIPID is not set
++# CONFIG_PHY_EXYNOS_DP_VIDEO is not set
++# CONFIG_PHY_EXYNOS_MIPI_VIDEO is not set
++# CONFIG_HW_RANDOM is not set
++
++# Restart and power-off through the PMU
++CONFIG_POWER_RESET=y
++CONFIG_POWER_RESET_SYSCON=y
++CONFIG_POWER_RESET_SYSCON_POWEROFF=y
++
++# Debug UART: not wired to a test point on this board, kept as the console
++# sink so that the same image can be used on one that has it.
++CONFIG_SERIAL_SAMSUNG=y
++CONFIG_SERIAL_SAMSUNG_CONSOLE=y
++CONFIG_SERIAL_EARLYCON=y
++
++# USB device mode: the debug and access channel
++CONFIG_USB_SUPPORT=y
++# CONFIG_USB is not set
++CONFIG_USB_GADGET=y
++CONFIG_USB_CONFIGFS=y
++CONFIG_USB_CONFIGFS_NCM=y
++CONFIG_USB_CONFIGFS_RNDIS=y
++CONFIG_USB_CONFIGFS_ACM=y
++CONFIG_U_SERIAL_CONSOLE=y
++CONFIG_USB_DWC3=y
++CONFIG_USB_DWC3_EXYNOS=y
++CONFIG_PHY_EXYNOS5_USBDRD=y
++CONFIG_REGULATOR=y
++
++# UFS: the drivers are built in, the controller is disabled in the device
++# tree until USB has been exercised (see docs/tech-debt.md).
++CONFIG_SCSI=y
++CONFIG_BLK_DEV_SD=y
++CONFIG_SCSI_UFSHCD=y
++CONFIG_SCSI_UFSHCD_PLATFORM=y
++CONFIG_SCSI_UFS_EXYNOS=y
++CONFIG_PHY_SAMSUNG_UFS=y
++
++CONFIG_NET=y
++CONFIG_PACKET=y
++CONFIG_UNIX=y
++CONFIG_INET=y
++
++CONFIG_DEVTMPFS=y
++CONFIG_DEVTMPFS_MOUNT=y
++CONFIG_TMPFS=y
++CONFIG_CONFIGFS_FS=y
++
++# Console log that survives a warm reset, for the case where USB never
++# comes up. The stall detectors only report: nothing is allowed to turn a
++# stall into a reset, because that would loop while the image is flashed.
++CONFIG_PSTORE=y
++CONFIG_PSTORE_CONSOLE=y
++CONFIG_PSTORE_RAM=y
++CONFIG_SOFTLOCKUP_DETECTOR=y
++CONFIG_DETECT_HUNG_TASK=y
++CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=30
++CONFIG_WQ_WATCHDOG=y
++
++CONFIG_MAGIC_SYSRQ=y
++CONFIG_PRINTK_TIME=y
++CONFIG_DEBUG_FS=y

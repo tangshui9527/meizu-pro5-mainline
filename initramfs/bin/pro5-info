@@ -1,0 +1,50 @@
+#!/bin/sh
+# Everything that is worth reading over the USB link, in one go.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+line() {
+	printf '\n===== %s =====\n' "$1"
+}
+
+line "system"
+uname -a
+echo "cmdline: $(cat /proc/cmdline)"
+echo "model: $(tr -d '\0' < /proc/device-tree/model 2>/dev/null)"
+echo "uptime: $(cat /proc/uptime)"
+echo "cpus online: $(grep -c '^processor' /proc/cpuinfo)"
+head -n 4 /proc/meminfo
+
+line "USB controller and gadget"
+ls -l /sys/class/udc 2>/dev/null
+G=/sys/kernel/config/usb_gadget/pro5
+if [ -d "$G" ]; then
+	echo "UDC: $(cat "$G/UDC" 2>/dev/null)  state: $(cat "$G/state" 2>/dev/null)"
+	ls -l "$G"/configs/c.*/ 2>/dev/null | grep -- '->'
+fi
+for f in /sys/class/udc/*/state /sys/class/udc/*/current_speed /sys/class/udc/*/maximum_speed; do
+	[ -r "$f" ] && echo "$f: $(cat "$f")"
+done
+ls -l /dev/ttyGS* 2>/dev/null
+
+line "network"
+ifconfig -a 2>/dev/null
+cat /proc/net/dev 2>/dev/null
+
+line "clocks (usb, fsys, peric)"
+grep -i -E 'usb|fsys|peric|uart' /sys/kernel/debug/clk/clk_summary 2>/dev/null
+
+line "devices that never probed"
+ls -l /sys/devices/platform/ 2>/dev/null | grep -i -E 'usb|phy|serial|ufs|reboot|poweroff'
+cat /sys/kernel/debug/devices_deferred 2>/dev/null
+
+line "interrupts"
+cat /proc/interrupts 2>/dev/null
+
+line "kernel log of this boot (see /tmp/dmesg.log for the live copy)"
+cat /tmp/dmesg.log 2>/dev/null || dmesg
+
+line "kernel log of the previous boot, kept by pstore across a warm reset (empty after a power cycle)"
+ls -l /tmp/pstore 2>/dev/null
+for f in /tmp/pstore/console-ramoops-* /tmp/pstore/dmesg-ramoops-*; do
+	[ -f "$f" ] && tail -n 150 "$f"
+done
