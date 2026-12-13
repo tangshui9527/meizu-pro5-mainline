@@ -1,0 +1,295 @@
+diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
+index dcfbe7e22..422ead8bb 100644
+--- a/drivers/pci/controller/dwc/Kconfig
++++ b/drivers/pci/controller/dwc/Kconfig
+@@ -403,6 +403,14 @@ config PCI_EXYNOS
+ 	  hardware and therefore the driver re-uses the DesignWare core
+ 	  functions to implement the driver.
+ 
++config PCI_EXYNOS7420
++	bool "Samsung Exynos7420 PCIe controller"
++	depends on ARCH_EXYNOS || COMPILE_TEST
++	select PCIE_DW_HOST
++	help
++	  Enables the Exynos7420 PCIe1 host controller used by the Pro 5 Wi-Fi
++	  radio. This controller uses a SoC-specific combo PHY sequence.
++
+ config PCIE_FU740
+ 	bool "SiFive FU740 PCIe controller"
+ 	depends on PCI_MSI
+diff --git a/drivers/pci/controller/dwc/Makefile b/drivers/pci/controller/dwc/Makefile
+index d4f88cfc6..7bca7f92d 100644
+--- a/drivers/pci/controller/dwc/Makefile
++++ b/drivers/pci/controller/dwc/Makefile
+@@ -9,6 +9,7 @@ obj-$(CONFIG_PCIE_ANDES_QILAI) += pcie-andes-qilai.o
+ obj-$(CONFIG_PCIE_ESWIN) += pcie-eswin.o
+ obj-$(CONFIG_PCI_DRA7XX) += pci-dra7xx.o
+ obj-$(CONFIG_PCI_EXYNOS) += pci-exynos.o
++obj-$(CONFIG_PCI_EXYNOS7420) += pci-exynos7420.o
+ obj-$(CONFIG_PCIE_FU740) += pcie-fu740.o
+ obj-$(CONFIG_PCI_IMX6) += pci-imx6.o
+ obj-$(CONFIG_PCIE_NXP_S32G) += pcie-nxp-s32g.o
+diff --git a/drivers/pci/controller/dwc/pci-exynos7420.c b/drivers/pci/controller/dwc/pci-exynos7420.c
+new file mode 100644
+index 000000000..f566c1c66
+--- /dev/null
++++ b/drivers/pci/controller/dwc/pci-exynos7420.c
+@@ -0,0 +1,258 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Exynos7420 PCIe host controller.
++ *
++ * The PHY setup and board sequence are adapted from the Meizu M576
++ * downstream kernel (meizuosc/m576, commit
++ * 2d3fa1ca1fbc8b52c75b2bcc3784b7e52085768b), which carries Samsung's
++ * Exynos7420 PCIe PHY calibration under GPL-2.0. The host bridge uses the
++ * current DesignWare PCIe core.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#include "pcie-designware.h"
++
++#define EXYNOS7420_PCIE_SW_WAKE		0x018
++#define EXYNOS7420_PCIE_APP_LTSSM	0x02c
++#define EXYNOS7420_PCIE_L1_BUG_FIX	0x038
++#define EXYNOS7420_PCIE_LINK_STATUS	0x074
++#define EXYNOS7420_PCIE_CORE_RESETN	0x0f0
++#define EXYNOS7420_PCIE_APP_REQ_EXIT_L1	0x0f4
++#define EXYNOS7420_PCIE_PHY_PCS_RESET	0x130
++#define EXYNOS7420_PCIE_PHY_PMA_RESET	0x134
++#define EXYNOS7420_PCIE_ELBI_SLV_AWMISC	0x11c
++#define EXYNOS7420_PCIE_ELBI_SLV_ARMISC	0x120
++#define EXYNOS7420_PCIE_DBI_ENABLE	BIT(21)
++#define EXYNOS7420_PCIE_LINK_UP		BIT(4)
++
++struct exynos7420_pcie {
++	struct dw_pcie pci;
++	struct clk_bulk_data *clks;
++	int num_clks;
++	void __iomem *phy_base;
++	void __iomem *sysreg_base;
++	void __iomem *pmu_base;
++	void __iomem *cmu_base;
++	void __iomem *phy_pcs_base;
++	struct gpio_desc *perst;
++	struct gpio_desc *wl_en;
++};
++
++#define to_exynos7420_pcie(pci) \
++	container_of(pci, struct exynos7420_pcie, pci)
++
++static void exynos7420_pcie_phy_config(struct exynos7420_pcie *pcie)
++{
++	static const u32 common[] = {
++		0x01, 0x0f, 0xa6, 0x71, 0x90, 0x62, 0x20, 0x00, 0x00, 0xa7,
++		0x0a, 0x37, 0x20, 0x08, 0xef, 0xfc, 0x96, 0x14, 0x00, 0x10,
++		0x68, 0x01, 0x00, 0x00, 0x04, 0x20,
++	};
++	static const u32 transceiver[] = {
++		0x31, 0xf4, 0xf4, 0x80, 0x25, 0x40, 0xc0, 0x03, 0x35, 0x55,
++		0x4c, 0xc3, 0x10, 0x54, 0x70, 0xc5, 0x00, 0x2f, 0x44, 0xa4,
++		0x00, 0x3b, 0x34, 0xa7, 0x64, 0x00, 0x1f, 0x83, 0x1b, 0x01,
++		0xe0, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1d,
++		0x00,
++	};
++	void __iomem *elbi = pcie->pci.elbi_base;
++	u32 val;
++	int i;
++
++	val = readl(pcie->sysreg_base);
++	writel(val & ~GENMASK(5, 4), pcie->sysreg_base);
++	val = readl(pcie->sysreg_base);
++	writel((val & ~GENMASK(3, 2)) | BIT(2), pcie->sysreg_base);
++
++	writel(1, elbi + EXYNOS7420_PCIE_PHY_PCS_RESET);
++	udelay(10);
++	writel(0, elbi + EXYNOS7420_PCIE_PHY_PCS_RESET);
++	udelay(10);
++	writel(1, elbi + EXYNOS7420_PCIE_PHY_PMA_RESET);
++	udelay(10);
++	writel(0, elbi + EXYNOS7420_PCIE_PHY_PMA_RESET);
++	udelay(10);
++
++	for (i = 0; i < ARRAY_SIZE(common); i++)
++		writel(common[i], pcie->phy_base + i * sizeof(u32));
++	for (i = 0; i < ARRAY_SIZE(transceiver); i++)
++		writel(transceiver[i], pcie->phy_base + (0x30 + i) * sizeof(u32));
++
++	writel(0x2, pcie->phy_pcs_base);
++	val = readl(pcie->sysreg_base);
++	writel(val & ~BIT(7), pcie->sysreg_base);
++	val = readl(pcie->sysreg_base);
++	writel(val | BIT(7), pcie->sysreg_base);
++	udelay(20);
++	val = readl(pcie->sysreg_base);
++	writel(val & ~BIT(7), pcie->sysreg_base);
++}
++
++static void exynos7420_pcie_sideband_dbi(struct exynos7420_pcie *pcie,
++					 bool write, bool enable)
++{
++	u32 offset = write ? EXYNOS7420_PCIE_ELBI_SLV_AWMISC :
++			      EXYNOS7420_PCIE_ELBI_SLV_ARMISC;
++	u32 val = readl(pcie->pci.elbi_base + offset);
++
++	if (enable)
++		val |= EXYNOS7420_PCIE_DBI_ENABLE;
++	else
++		val &= ~EXYNOS7420_PCIE_DBI_ENABLE;
++	writel(val, pcie->pci.elbi_base + offset);
++}
++
++static u32 exynos7420_pcie_read_dbi(struct dw_pcie *pci, void __iomem *base,
++				    u32 reg, size_t size)
++{
++	struct exynos7420_pcie *pcie = to_exynos7420_pcie(pci);
++	u32 val = 0;
++
++	exynos7420_pcie_sideband_dbi(pcie, false, true);
++	dw_pcie_read(base + reg, size, &val);
++	exynos7420_pcie_sideband_dbi(pcie, false, false);
++	return val;
++}
++
++static void exynos7420_pcie_write_dbi(struct dw_pcie *pci, void __iomem *base,
++				      u32 reg, size_t size, u32 val)
++{
++	struct exynos7420_pcie *pcie = to_exynos7420_pcie(pci);
++
++	exynos7420_pcie_sideband_dbi(pcie, true, true);
++	dw_pcie_write(base + reg, size, val);
++	exynos7420_pcie_sideband_dbi(pcie, true, false);
++}
++
++static bool exynos7420_pcie_link_up(struct dw_pcie *pci)
++{
++	return readl(pci->elbi_base + EXYNOS7420_PCIE_LINK_STATUS) &
++	       EXYNOS7420_PCIE_LINK_UP;
++}
++
++static int exynos7420_pcie_start_link(struct dw_pcie *pci)
++{
++	u32 val;
++
++	val = readl(pci->elbi_base + EXYNOS7420_PCIE_SW_WAKE);
++	writel(val & ~BIT(1), pci->elbi_base + EXYNOS7420_PCIE_SW_WAKE);
++	writel(1, pci->elbi_base + EXYNOS7420_PCIE_APP_LTSSM);
++
++	return 0;
++}
++
++static int exynos7420_pcie_host_init(struct dw_pcie_rp *pp)
++{
++	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
++	struct exynos7420_pcie *pcie = to_exynos7420_pcie(pci);
++	u32 val;
++
++	/* The WLAN enable line is GPIO-controlled in the stock board tree. */
++	gpiod_set_value_cansleep(pcie->wl_en, 1);
++	msleep(200);
++	writel(BIT(0), pcie->pmu_base);
++	gpiod_set_value_cansleep(pcie->perst, 0);
++	msleep(80);
++
++	val = readl(pci->elbi_base + EXYNOS7420_PCIE_APP_REQ_EXIT_L1);
++	writel(val | BIT(0), pci->elbi_base + EXYNOS7420_PCIE_APP_REQ_EXIT_L1);
++	val = readl(pci->elbi_base + EXYNOS7420_PCIE_CORE_RESETN);
++	writel(val | BIT(0), pci->elbi_base + EXYNOS7420_PCIE_CORE_RESETN);
++	val = readl(pcie->cmu_base);
++	writel(val | BIT(0), pcie->cmu_base);
++	writel(1, pci->elbi_base + EXYNOS7420_PCIE_L1_BUG_FIX);
++
++	exynos7420_pcie_phy_config(pcie);
++	return 0;
++}
++
++static const struct dw_pcie_host_ops exynos7420_pcie_host_ops = {
++	.init = exynos7420_pcie_host_init,
++};
++
++static const struct dw_pcie_ops exynos7420_pcie_ops = {
++	.read_dbi = exynos7420_pcie_read_dbi,
++	.write_dbi = exynos7420_pcie_write_dbi,
++	.link_up = exynos7420_pcie_link_up,
++	.start_link = exynos7420_pcie_start_link,
++};
++
++static int exynos7420_pcie_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct exynos7420_pcie *pcie;
++	int ret;
++
++	pcie = devm_kzalloc(dev, sizeof(*pcie), GFP_KERNEL);
++	if (!pcie)
++		return -ENOMEM;
++
++	pcie->pci.dev = dev;
++	pcie->pci.ops = &exynos7420_pcie_ops;
++	pcie->phy_base = devm_platform_ioremap_resource_byname(pdev, "phy");
++	if (IS_ERR(pcie->phy_base))
++		return PTR_ERR(pcie->phy_base);
++	pcie->sysreg_base = devm_platform_ioremap_resource_byname(pdev, "block");
++	if (IS_ERR(pcie->sysreg_base))
++		return PTR_ERR(pcie->sysreg_base);
++	pcie->pmu_base = devm_platform_ioremap_resource_byname(pdev, "pmu");
++	if (IS_ERR(pcie->pmu_base))
++		return PTR_ERR(pcie->pmu_base);
++	pcie->cmu_base = devm_platform_ioremap_resource_byname(pdev, "cmu");
++	if (IS_ERR(pcie->cmu_base))
++		return PTR_ERR(pcie->cmu_base);
++	pcie->phy_pcs_base = devm_platform_ioremap_resource_byname(pdev, "phy_pcs");
++	if (IS_ERR(pcie->phy_pcs_base))
++		return PTR_ERR(pcie->phy_pcs_base);
++
++	pcie->perst = devm_gpiod_get(dev, "perst", GPIOD_OUT_HIGH);
++	if (IS_ERR(pcie->perst))
++		return dev_err_probe(dev, PTR_ERR(pcie->perst),
++				     "failed to get PERST GPIO\n");
++	pcie->wl_en = devm_gpiod_get(dev, "wl-en", GPIOD_OUT_LOW);
++	if (IS_ERR(pcie->wl_en))
++		return dev_err_probe(dev, PTR_ERR(pcie->wl_en),
++				     "failed to get WLAN enable GPIO\n");
++
++	pcie->num_clks = devm_clk_bulk_get_all_enabled(dev, &pcie->clks);
++	if (pcie->num_clks < 0)
++		return dev_err_probe(dev, pcie->num_clks,
++				     "failed to enable PCIe clocks\n");
++	if (!pcie->num_clks)
++		return dev_err_probe(dev, -ENOENT, "no PCIe clocks described\n");
++
++	platform_set_drvdata(pdev, pcie);
++	pcie->pci.pp.ops = &exynos7420_pcie_host_ops;
++
++	ret = dw_pcie_host_init(&pcie->pci.pp);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to initialize PCIe host\n");
++
++	return 0;
++}
++
++static const struct of_device_id exynos7420_pcie_of_match[] = {
++	{ .compatible = "samsung,exynos7420-pcie" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, exynos7420_pcie_of_match);
++
++static struct platform_driver exynos7420_pcie_driver = {
++	.probe = exynos7420_pcie_probe,
++	.driver = {
++		.name = "exynos7420-pcie",
++		.of_match_table = exynos7420_pcie_of_match,
++	},
++};
++module_platform_driver(exynos7420_pcie_driver);
++
++MODULE_DESCRIPTION("Samsung Exynos7420 PCIe host controller");
++MODULE_LICENSE("GPL v2");

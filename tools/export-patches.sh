@@ -13,7 +13,7 @@ OUT=$WS/patches
 
 # Keep the tree an honest "upstream + patches" tree: only tracked files, and
 # the two added ones, may differ from the tag.
-NEW_FILES="arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts arch/arm64/configs/pro5_headless_defconfig"
+NEW_FILES="arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts arch/arm64/configs/pro5_headless_defconfig drivers/pci/controller/dwc/pci-exynos7420.c"
 
 # Some files differ from a sibling file in letter case only. On a host
 # filesystem that does not distinguish case (macOS) the two collapse into one
@@ -52,6 +52,9 @@ emit 0006-usb-pro5-instrument-the-dwc3-and-phy-probe-path.patch \
 	drivers/phy/samsung/phy-exynos5-usbdrd.c
 emit 0007-clocksource-exynos-mct-start-the-frc-and-feed-the-delay-loop.patch \
 	drivers/clocksource/exynos_mct.c arch/arm64/lib/delay.c
+emit 0008-pci-exynos7420-add-the-pro5-wifi-pcie-host.patch \
+	drivers/pci/controller/dwc/Kconfig drivers/pci/controller/dwc/Makefile \
+	drivers/pci/controller/dwc/pci-exynos7420.c
 
 BASE=$(cd "$TREE" && git rev-parse HEAD)
 COVERED=$(for f in "$OUT"/0*.patch; do grep '^diff --git ' "$f"; done |

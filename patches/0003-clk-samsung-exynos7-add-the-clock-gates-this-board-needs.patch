@@ -1,5 +1,5 @@
 diff --git a/drivers/clk/samsung/clk-exynos7.c b/drivers/clk/samsung/clk-exynos7.c
-index fe0fa5bdb..e8dd41aee 100644
+index fe0fa5bdb..cebafdfd0 100644
 --- a/drivers/clk/samsung/clk-exynos7.c
 +++ b/drivers/clk/samsung/clk-exynos7.c
 @@ -334,10 +334,18 @@ static const struct samsung_div_clock top0_div_clks[] __initconst = {
@@ -32,8 +32,85 @@ index fe0fa5bdb..e8dd41aee 100644
  	GATE(PCLK_WDT, "pclk_wdt", "mout_aclk_peris_66_user",
  		ENABLE_PCLK_PERIS, 6, 0, 0),
  	GATE(PCLK_TMU, "pclk_tmu_apbif", "mout_aclk_peris_66_user",
+@@ -1004,6 +1014,8 @@ PNAME(mout_sclk_ufsunipro20_user_p)  = { "fin_pll", "sclk_ufsunipro20" };
+ PNAME(mout_phyclk_ufs20_tx0_user_p) = { "fin_pll", "phyclk_ufs20_tx0_symbol" };
+ PNAME(mout_phyclk_ufs20_rx0_user_p) = { "fin_pll", "phyclk_ufs20_rx0_symbol" };
+ PNAME(mout_phyclk_ufs20_rx1_user_p) = { "fin_pll", "phyclk_ufs20_rx1_symbol" };
++PNAME(mout_phyclk_pcie_wifi1_tx0_p) = { "fin_pll", "phyclk_pcie_wifi1_tx0" };
++PNAME(mout_phyclk_pcie_wifi1_rx0_p) = { "fin_pll", "phyclk_pcie_wifi1_rx0" };
+ 
+ /* fixed rate clocks used in the FSYS1 block */
+ static const struct samsung_fixed_rate_clock fixed_rate_clks_fsys1[] __initconst = {
+@@ -1013,6 +1025,8 @@ static const struct samsung_fixed_rate_clock fixed_rate_clks_fsys1[] __initconst
+ 			0, 300000000),
+ 	FRATE(PHYCLK_UFS20_RX1_SYMBOL, "phyclk_ufs20_rx1_symbol", NULL,
+ 			0, 300000000),
++	FRATE(0, "phyclk_pcie_wifi1_tx0", NULL, 0, 250000000),
++	FRATE(0, "phyclk_pcie_wifi1_rx0", NULL, 0, 250000000),
+ };
+ 
+ static const unsigned long fsys1_clk_regs[] __initconst = {
+@@ -1048,9 +1062,15 @@ static const struct samsung_mux_clock fsys1_mux_clks[] __initconst = {
+ 		mout_phyclk_ufs20_rx0_user_p, MUX_SEL_FSYS12, 24, 1),
+ 	MUX(0, "mout_phyclk_ufs20_tx0_symbol_user",
+ 		mout_phyclk_ufs20_tx0_user_p, MUX_SEL_FSYS12, 28, 1),
++	MUX(0, "mout_phyclk_pcie_wifi1_rx0",
++		mout_phyclk_pcie_wifi1_rx0_p, MUX_SEL_FSYS12, 8, 1),
++	MUX(0, "mout_phyclk_pcie_wifi1_tx0",
++		mout_phyclk_pcie_wifi1_tx0_p, MUX_SEL_FSYS12, 12, 1),
+ };
+ 
+ static const struct samsung_div_clock fsys1_div_clks[] __initconst = {
++	DIV(0, "dout_pclk_combo_phy_wifi1", "mout_aclk_fsys1_200_user",
++		DIV_FSYS1, 8, 2),
+ 	DIV(DOUT_PCLK_FSYS1, "dout_pclk_fsys1", "mout_aclk_fsys1_200_user",
+ 		DIV_FSYS1, 0, 2),
+ };
+@@ -1067,6 +1087,21 @@ static const struct samsung_gate_clock fsys1_gate_clks[] __initconst = {
+ 
+ 	GATE(ACLK_UFS20_LINK, "aclk_ufs20_link", "dout_pclk_fsys1",
+ 		ENABLE_ACLK_FSYS1, 31, 0, 0),
++
++	GATE(ACLK_XIU_WIFI1X, "aclk_xiu_wifi1x", "mout_aclk_fsys1_200_user",
++		ENABLE_ACLK_FSYS1, 24, 0, 0),
++	GATE(ACLK_AHB2AXI_PCIE_WIFI1, "aclk_ahb2axi_pcie_wifi1",
++		"mout_aclk_fsys1_200_user", ENABLE_ACLK_FSYS1, 13, 0, 0),
++	GATE(ACLK_PCIE_WIFI1_MSTR, "aclk_pcie_wifi1_mstr_aclk",
++		"mout_aclk_fsys1_200_user", ENABLE_ACLK_FSYS1, 12, 0, 0),
++	GATE(ACLK_PCIE_WIFI1_SLV, "aclk_pcie_wifi1_slv_aclk",
++		"mout_aclk_fsys1_200_user", ENABLE_ACLK_FSYS1, 11, 0, 0),
++	GATE(ACLK_PCIE_WIFI1_DBI, "aclk_pcie_wifi1_dbi_aclk",
++		"mout_aclk_fsys1_200_user", ENABLE_ACLK_FSYS1, 10, 0, 0),
++	GATE(ACLK_COMBO_PHY_PCS_PCLK_WIFI1, "aclk_combo_phy_pcs_pclk_wifi1",
++		"mout_aclk_fsys1_200_user", ENABLE_ACLK_FSYS1, 9, 0, 0),
++	GATE(PCLK_ASYNC_COMBO_PHY_WIFI1, "pclk_async_combo_phy_wifi1",
++		"dout_pclk_combo_phy_wifi1", ENABLE_PCLK_FSYS1, 22, 0, 0),
+ 	GATE(PCLK_GPIO_FSYS1, "pclk_gpio_fsys1", "mout_aclk_fsys1_200_user",
+ 		ENABLE_PCLK_FSYS1, 30, 0, 0),
+ 
+@@ -1088,6 +1123,20 @@ static const struct samsung_gate_clock fsys1_gate_clks[] __initconst = {
+ 	GATE(SCLK_COMBO_PHY_EMBEDDED_26M, "sclk_combo_phy_embedded_26m",
+ 		"mout_fsys1_phyclk_sel1",
+ 		ENABLE_SCLK_FSYS13, 24, CLK_IGNORE_UNUSED, 0),
++
++	/* Exynos7420 shares this PHY reference path between PCIe1 and UFS. */
++	GATE(SCLK_PHY_FSYS1_GATED, "sclk_phy_fsys1_gated",
++		"sclk_phy_fsys1", ENABLE_SCLK_FSYS11, 16,
++		CLK_IS_CRITICAL, 0),
++	GATE(SCLK_PCIE_LINK_WIFI1_GATED, "sclk_pcie_link_wifi1_gated",
++		"fin_pll", ENABLE_SCLK_FSYS11, 0, 0, 0),
++	GATE(PHYCLK_PCIE_WIFI1_TX0_GATED, "phyclk_pcie_wifi1_tx0_gated",
++		"mout_phyclk_pcie_wifi1_tx0", ENABLE_SCLK_FSYS12, 12, 0, 0),
++	GATE(PHYCLK_PCIE_WIFI1_RX0_GATED, "phyclk_pcie_wifi1_rx0_gated",
++		"mout_phyclk_pcie_wifi1_rx0", ENABLE_SCLK_FSYS12, 8, 0, 0),
++	GATE(SCLK_COMBO_PHY_WIFI1_26M_GATED,
++		"sclk_combo_phy_wifi1_26m_gated",
++		"mout_fsys1_phyclk_sel0", ENABLE_SCLK_FSYS13, 28, 0, 0),
+ };
+ 
+ static const struct samsung_cmu_info fsys1_cmu_info __initconst = {
 diff --git a/include/dt-bindings/clock/exynos7-clk.h b/include/dt-bindings/clock/exynos7-clk.h
-index fce33c705..e4ddd99a6 100644
+index fce33c705..18470cc04 100644
 --- a/include/dt-bindings/clock/exynos7-clk.h
 +++ b/include/dt-bindings/clock/exynos7-clk.h
 @@ -125,7 +125,8 @@
@@ -46,3 +123,24 @@ index fce33c705..e4ddd99a6 100644
  
  /* FSYS0 */
  #define ACLK_MMC2			1
+@@ -156,7 +157,19 @@
+ #define DOUT_PCLK_FSYS1			13
+ #define PCLK_GPIO_FSYS1			14
+ #define MOUT_FSYS1_PHYCLK_SEL1		15
+-#define FSYS1_NR_CLK			16
++#define ACLK_XIU_WIFI1X			16
++#define ACLK_AHB2AXI_PCIE_WIFI1	17
++#define ACLK_PCIE_WIFI1_MSTR		18
++#define ACLK_PCIE_WIFI1_SLV		19
++#define ACLK_PCIE_WIFI1_DBI		20
++#define ACLK_COMBO_PHY_PCS_PCLK_WIFI1	21
++#define PCLK_ASYNC_COMBO_PHY_WIFI1	22
++#define SCLK_PHY_FSYS1_GATED		23
++#define SCLK_PCIE_LINK_WIFI1_GATED	24
++#define PHYCLK_PCIE_WIFI1_TX0_GATED	25
++#define PHYCLK_PCIE_WIFI1_RX0_GATED	26
++#define SCLK_COMBO_PHY_WIFI1_26M_GATED	27
++#define FSYS1_NR_CLK			28
+ 
+ /* MSCL */
+ #define USERMUX_ACLK_MSCL_532		1

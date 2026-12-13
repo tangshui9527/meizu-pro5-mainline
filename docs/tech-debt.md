@@ -39,6 +39,7 @@
 
 | TD-30 | USB 段挂点定位到 PHY 的 PLL 使能之后：第八轮插桩（37 条标记）最后一条是 `phy_init PHYCLKRST written, settling`，挂在其后的第二次写 PHYCLKRST（清 PORTRESET）。已排除 `fsleep(10)`：arm64 未定义 `ARCH_HAS_READ_CURRENT_TIMER`，`__delay` 用 `loops_per_jiffy` 忙等，与恒 0 的架构计数器无关，且 `calibrate_delay()` 在引导早期已通过 | 待验证假设 | 第八轮 ramoops（`out/pro5-ramoops-raw-8.bin`，27 条标记全序见 `notes/usb-probe-instrumentation.md`） | 假设根治因：PHY 模拟部分仍被 PMU 隔离（`0x105c0704` bit0），PLL 锁不住、后续寄存器访问被硬件扣住；主线只在 `phy_power_on` 解隔离，`phy_init` 不解（假设引导器放手，S6 的 uniLoader 正是如此）。第九轮在 `phy_init` 开头解隔离并打印 PMU 前后值与三个时钟频率 | 待验证 |
 | TD-31 | 补丁 0006（插桩）里混进了实验性的行为改动（`phy_init` 开头的隔离解除 + 时钟频率打印） | 有意为之 | 插桩与实验必须同一轮上机才省得起一轮；同一文件的两处改动无法按主题拆到两个补丁文件（`git diff` 按路径切分） | 隔离假设证实后，把隔离解除迁到独立补丁、剥掉 0006 的插桩 | 待还清 |
+| TD-32 | PCIe1 bring-up 暂时把 `sclk_phy_fsys1_gated` 标记为 `CLK_IS_CRITICAL`，使 FSYS1 PHY 参考时钟保持开启 | 临时规避 | Exynos7420 的该时钟路径可能由 UFS 与 PCIe1 共用；相关 Exynos7420 设备的社区移植记录也要求谨慎处理共享 FSYS1 时钟（`ref/community-s6/`）。Pro 5 上具体依赖尚未测量 | 建立 UFS 与 PCIe1 的完整时钟/电源域模型；确认冷启动 PCIe 枚举和 UFS 长时读写稳定后，评估改为按需门控 | 待验证 |
 
 ## 登记规则
 

@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..66695ceec
+index 000000000..8a25a4931
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,271 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -29,6 +29,7 @@ index 000000000..66695ceec
 +/dts-v1/;
 +#include "exynos7.dtsi"
 +#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/interrupt-controller/irq.h>
 +
 +/ {
 +	model = "Meizu Pro 5";
@@ -206,32 +207,25 @@ index 000000000..66695ceec
 +	status = "okay";
 +};
 +
-+/*
-+ * Wi-Fi (round 20). The vendor tree describes this chip as
-+ * "broadcom,bcm43455_wifi" on dwmmc2 (SDIO, 4-bit, not card-detectable), with
-+ * the enable line on GPF5-6 (vendor pin name cfg_wlanen) and the host-wake on
-+ * GPA2-3 (cfg_wlanhostwake). BCM43241 is the Bluetooth half of the same
-+ * package, not the Wi-Fi radio.
-+ *
-+ * dwmmc2 is disabled in exynos7.dtsi, so all of this is board level. The
-+ * regulator is a plain fixed 3.3 V rail gated by GPF5-6; without it the card
-+ * never answers on the SDIO bus.
-+ */
-+/ {
-+	wlan_reg_on: regulator-wlan-reg-on {
-+		compatible = "regulator-fixed";
-+		regulator-name = "wlan_reg_on";
-+		regulator-min-microvolt = <3300000>;
-+		regulator-max-microvolt = <3300000>;
-+		gpio = <&gpf5 6 GPIO_ACTIVE_HIGH>;
-+		enable-active-high;
-+		regulator-always-on;
-+		regulator-boot-on;
-+		startup-delay-us = <20000>;
-+	};
-+};
-+
++/* PCIe1 is the BCM43455 Wi-Fi link on this board; PCIe0 stays disabled. */
 +&pinctrl_bus1 {
++	pcie1_clkreq: pcie1-clkreq-pins {
++		samsung,pins = "gpf0-6";
++		samsung,pin-function = <2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS7_PIN_DRV_LV4>;
++		samsung,pin-con-pdn = <3>;
++		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
++	};
++
++	pcie1_perst: pcie1-perst-pins {
++		samsung,pins = "gpg2-0";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS7_PIN_DRV_LV4>;
++		samsung,pin-con-pdn = <3>;
++	};
++
 +	wlan_en: wlan-en-pins {
 +		samsung,pins = "gpf5-6";
 +		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
@@ -241,32 +235,64 @@ index 000000000..66695ceec
 +};
 +
 +&mmc_2 {
-+	status = "okay";
-+	bus-width = <4>;
-+	non-removable;
-+	cap-sd-highspeed;
-+	disable-wp;
-+	pinctrl-names = "default";
-+	pinctrl-0 = <&sd2_clk &sd2_cmd &sd2_bus1 &sd2_bus4 &wlan_en>;
-+	vmmc-supply = <&wlan_reg_on>;
-+	vqmmc-supply = <&wlan_reg_on>;
-+	/*
-+	 * dw_mmc-exynos refuses to probe without these three: it reads the
-+	 * SDR/DDR sampling delays straight out of the node. The values are the
-+	 * ones exynos7-espresso uses for its SD slot (same controller, same
-+	 * SoC family); the vendor tree's four-number form does not apply to
-+	 * the mainline binding, which takes two.
-+	 */
-+	samsung,dw-mshc-ciu-div = <3>;
-+	samsung,dw-mshc-sdr-timing = <2 3>;
-+	samsung,dw-mshc-ddr-timing = <1 2>;
++	/* TF slot; keep it out of the first PCIe experiment. */
++	status = "disabled";
++};
++
++/ {
++	pcie1: pcie@157b0000 {
++		compatible = "samsung,exynos7420-pcie";
++		device_type = "pci";
++		#address-cells = <3>;
++		#size-cells = <2>;
++		bus-range = <0x00 0xff>;
++		num-lanes = <1>;
++		reg = <0x0 0x157b0000 0x0 0x1000>, /* DesignWare DBI */
++			<0x0 0x15660000 0x0 0x1000>, /* ELBI */
++			<0x0 0x15630000 0x0 0x1000>, /* combo PHY */
++			<0x0 0x1005265c 0x0 0x4>,    /* SYSREG */
++			<0x0 0x105c071c 0x0 0x4>,    /* PMU */
++			<0x0 0x156e0f00 0x0 0x4>,    /* CMU */
++			<0x0 0x156f00e4 0x0 0x4>,    /* combo PHY PCS */
++			<0x0 0x1c000000 0x0 0x1000>; /* config aperture */
++		reg-names = "dbi", "elbi", "phy", "block", "pmu",
++			    "cmu", "phy_pcs", "config";
++		interrupts = <GIC_SPI 205 IRQ_TYPE_NONE>;
++		clocks = <&clock_fsys1 ACLK_XIU_WIFI1X>,
++			 <&clock_fsys1 ACLK_AHB2AXI_PCIE_WIFI1>,
++			 <&clock_fsys1 ACLK_PCIE_WIFI1_MSTR>,
++			 <&clock_fsys1 ACLK_PCIE_WIFI1_SLV>,
++			 <&clock_fsys1 ACLK_PCIE_WIFI1_DBI>,
++			 <&clock_fsys1 ACLK_COMBO_PHY_PCS_PCLK_WIFI1>,
++			 <&clock_fsys1 PCLK_ASYNC_COMBO_PHY_WIFI1>,
++			 <&clock_fsys1 SCLK_PHY_FSYS1_GATED>,
++			 <&clock_fsys1 SCLK_PCIE_LINK_WIFI1_GATED>,
++			 <&clock_fsys1 PHYCLK_PCIE_WIFI1_TX0_GATED>,
++			 <&clock_fsys1 PHYCLK_PCIE_WIFI1_RX0_GATED>,
++			 <&clock_fsys1 SCLK_COMBO_PHY_WIFI1_26M_GATED>;
++		clock-names = "aclk_xiu_wifi1x", "aclk_ahb2axi_pcie_wifi1",
++			"aclk_pcie_wifi1_mstr_aclk", "aclk_pcie_wifi1_slv_aclk",
++			"aclk_pcie_wifi1_dbi_aclk", "aclk_combo_phy_pcs_pclk_wifi1",
++			"pclk_async_combo_phy_wifi1", "sclk_phy_fsys1_gated",
++			"sclk_pcie_link_wifi1_gated",
++			"phyclk_pcie_wifi1_tx0_gated",
++			"phyclk_pcie_wifi1_rx0_gated",
++			"sclk_combo_phy_wifi1_26m_gated";
++		pinctrl-names = "default";
++		pinctrl-0 = <&pcie1_clkreq &pcie1_perst &wlan_en>;
++		perst-gpios = <&gpg2 0 GPIO_ACTIVE_LOW>;
++		wl-en-gpios = <&gpf5 6 GPIO_ACTIVE_HIGH>;
++		ranges = <0x82000000 0x0 0x1c011000
++			   0x0 0x1c011000 0x0 0x03feefff>;
++		status = "okay";
++	};
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..9ae1efb2d
+index 000000000..92236ec60
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,201 @@
 +# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
 +#
 +# The kernel and the BusyBox initramfs are packed into a boot image whose
@@ -395,21 +421,30 @@ index 000000000..9ae1efb2d
 +CONFIG_NAMESPACES=y
 +CONFIG_SQUASHFS=y
 +
-+# MMC / SDIO: the Wi-Fi chip (BCM43455) hangs off dwmmc2 (0x15560000) as an
-+# SDIO card. Nothing in the SoC tree enables MMC on its own, so start from
-+# the controller and only then bring the wireless stack up.
++# PCIe1: BCM43455 Wi-Fi is attached to the Exynos7420 PCIe1 root port. Keep
++# the host available while the first test only enumerates the endpoint. The
++# DesignWare host core selects generic MSI support; brcmfmac PCIe stays off
++# until its ID/firmware match is confirmed on the device.
++CONFIG_PCI=y
++CONFIG_PCI_EXYNOS7420=y
++
++# dwmmc2 is the TF slot, not Wi-Fi. Its card-detect/pin setup is not yet
++# verified for this board, so it stays disabled during PCIe bring-up.
 +CONFIG_REGULATOR_FIXED_VOLTAGE=y
 +CONFIG_MMC=y
 +CONFIG_MMC_DW=y
 +CONFIG_MMC_DW_EXYNOS=y
 +
-+# Wireless: brcmfmac is the FullMAC driver that talks to BCM43455 over SDIO.
++# Wireless: keep cfg80211 and the Broadcom core built in. The PCIe bus glue
++# stays off until PCI enumeration confirms a mainline-supported chip ID and
++# compatible PCIe firmware is available.
 +CONFIG_NETDEVICES=y
 +CONFIG_NET_CORE=y
 +CONFIG_CFG80211=y
 +CONFIG_WLAN_VENDOR_BROADCOM=y
 +CONFIG_BRCMFMAC=y
-+CONFIG_BRCMFMAC_SDIO=y
++# CONFIG_BRCMFMAC_PCIE is not set
++# CONFIG_BRCMFMAC_SDIO is not set
 +CONFIG_RFKILL=y
 +
 +# Containers (Docker). dockerd needs namespaces + cgroup controllers for
