@@ -4,7 +4,7 @@ excluded	include/uapi/linux/netfilter/xt_CONNMARK.h,include/uapi/linux/netfilter
 d4575c3c3424d67db19e57d71144a1c85881bcf07e0145cdd538067666959383  0001-arm64-let-a-built-in-device-tree-replace-the-bootloader-one.patch
 d99962a6b240f0036dd3936bbbf92532b0e97a7424193ab7b6cbec2eeb520b4c  0002-clocksource-arm_arch_timer-read-the-physical-counter-when-firmwar.patch
 8e70b2035ba98f607a3dbcf43f7c3e8dd033b0af737185247cc75e6830080616  0003-clk-samsung-exynos7-add-the-clock-gates-this-board-needs.patch
-82a092d3ff3bb9b24593f7d5a2954c4e362c5545f76cd0eeb6b5d48a9f7e5f68  0004-arm64-dts-exynos-add-the-Meizu-Pro-5-and-its-headless-config.patch
+28b0a94d13972d54cfa2f5280b7eaeece0b22e7cb7d46f0d64bd96c6d1865d8d  0004-arm64-dts-exynos-add-the-Meizu-Pro-5-and-its-headless-config.patch
 1afae5b3be1377d29b296ab3f8cb7a5579c5c9863718a9e1fb4015959f4224a5  0005-watchdog-s3c2410-arm-the-watchdog-before-any-known-hang-on-the-pro-5.patch
 82d96f2ce1d3428a872452347f4f748e56a326261136751e3f4ab7d44aa3a8a7  0006-usb-pro5-instrument-the-dwc3-and-phy-probe-path.patch
 7469ab34828a588d5b5cc7e2108804d56f6321afc06a2f3fd55342e8fd89da04  0007-clocksource-exynos-mct-start-the-frc-and-feed-the-delay-loop.patch
