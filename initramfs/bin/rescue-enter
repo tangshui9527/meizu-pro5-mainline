@@ -1,0 +1,15 @@
+#!/bin/sh
+# Ask u-boot to boot the rescue image next time.
+#
+# u-boot reads the bootloader control block at the start of the misc
+# partition; "boot-recovery" makes it boot the recovery partition (where the
+# rescue copy of this image lives). The change survives a power cycle, so the
+# board comes back in rescue mode until it is cleared again.
+DEV=${RESCUE_MISC_DEV:-/dev/sda3}
+[ -b "$DEV" ] || { echo "not a block device: $DEV" >&2; exit 1; }
+printf 'boot-recovery' | dd of="$DEV" bs=512 conv=notrunc 2>/dev/null || {
+	echo "writing the BCB to $DEV failed" >&2
+	exit 1
+}
+sync
+echo "BCB set in $DEV: power-cycle to boot the rescue image"
