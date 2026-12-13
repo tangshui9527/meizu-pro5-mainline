@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..d116ba0ae
+index 000000000..fe1b53cca
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,189 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -194,12 +194,23 @@ index 000000000..d116ba0ae
 +	 */
 +	status = "okay";
 +};
++
++/*
++ * The UFS host node in exynos7.dtsi is disabled, which is why only the UFS
++ * PHY ever probed: the clocks, the pin groups and the PHY it needs are all
++ * present in the SoC description, so enabling it here is the whole change.
++ * Without it there is no block device and no filesystem to boot from.
++ */
++&ufs {
++	status = "okay";
++};
++
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..b6e3a8617
+index 000000000..73d65c054
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,127 @@
 +# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
 +#
 +# The kernel and the BusyBox initramfs are packed into a boot image whose
@@ -316,3 +327,14 @@ index 000000000..b6e3a8617
 +CONFIG_MAGIC_SYSRQ=y
 +CONFIG_PRINTK_TIME=y
 +CONFIG_DEBUG_FS=y
++
++# Filesystems the board needs: the UFS userdata partition is ext4.
++CONFIG_EXT4_FS=y
++
++# A real root filesystem lives in an image file on the userdata partition:
++# loop to mount it, overlay to keep the base image read-only, namespaces for
++# systemd and for chroot-less container work later on.
++CONFIG_BLK_DEV_LOOP=y
++CONFIG_OVERLAY_FS=y
++CONFIG_NAMESPACES=y
++CONFIG_SQUASHFS=y
