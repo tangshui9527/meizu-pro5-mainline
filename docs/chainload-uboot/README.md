@@ -12,7 +12,7 @@
 
 1. 把 U-Boot 作为**二级引导**放进 `sda27`（recovery 分区），`sda26` 的正常 Linux 保持不动；
 2. 先让 U-Boot 通过 USB 提供 **RAM fastboot**：`fastboot boot` 从 Mac 直接启动内核/救援镜像，不需要读写 UFS；
-3. 再让 U-Boot 支持 **microSD 救援**：从 SD 卡启动/刷写一个小型 Linux，用它去修 UFS；
+3. **不依赖 microSD**：救援 Linux 由 `fastboot boot` 直接进 RAM，用它访问 UFS 并修复；SD 只作为可选增强；
 4. UFS 主机驱动作为独立工程，成功后再谈“完整 fastboot 刷 sda26/sda27/sda3”。
 
 ## 为什么值得做
@@ -39,7 +39,7 @@ U-Boot 的 fastboot 标准命令包含 `boot`、`erase`、`flash`、`reboot`、`
 |---|---|---|---|
 | 0 | 桌面构建/打包验证：U-Boot + QCDT + Android boot image | 否 | 低 |
 | 1 | 写入 `sda27`，链式启动，USB fastboot 可枚举 | 否 | 中 |
-| 2 | `fastboot boot` 现有 r26 镜像；SD 卡启动/刷写救援 Linux | 否 | 中 |
+| 2 | `fastboot boot` 现有 r26 镜像；无 SD 进入 RAM 救援 Linux | 否 | 中 |
 | 3 | 音量下键进 bootmenu/fastboot，作为第二个硬件入口 | 否 | 中 |
 | 4 | 移植 Exynos UFS 主机驱动，完整 fastboot 刷内部 | 是 | 高 |
 
@@ -47,6 +47,7 @@ U-Boot 的 fastboot 标准命令包含 `boot`、`erase`、`flash`、`reboot`、`
 
 ## 文件夹内容
 
+- [`requirements.md`](requirements.md)：二级引导的 MVP 需求、验收标准与非目标。
 - [`feasibility.md`](feasibility.md)：完整的可行性分析、U-Boot 支持矩阵、三种方案对比、风险和工作量。
 - [`bringup-plan.md`](bringup-plan.md)：不写代码前提下的分阶段验证计划、验收标准和回滚办法。
 - [`sources.md`](sources.md)：所有外部资料的链接、关键结论和本地证据位置。

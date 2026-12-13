@@ -2,6 +2,8 @@
 
 状态：**计划，不在本轮执行。** 设备当前由其他 AI 操作；本文件只定义将来怎么做、怎么验收、怎么回滚。
 
+需求基线见 [`requirements.md`](requirements.md)。**当前 MVP 不要求 microSD**；本文 Phase 2 的 SD 内容只作为可选增强，不是验收条件。
+
 ## 总原则
 
 1. **先 `sda27`，后 `sda26`。** `sda27` 是 recovery，坏了不影响正常 Linux；`sda26` 是正常启动，坏了会失去 BCB 清理通道。
