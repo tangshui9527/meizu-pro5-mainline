@@ -14,14 +14,18 @@
 |---|---|
 | 文件 | `out/pro5-7.3.8-test.hostclang.img` |
 | 大小 | 11,894,784 字节 = 11.34 MiB（bootimg 分区 24 MiB） |
-| SHA-256 | `bddcb6f4b22b6caa1a6f26395f887d744bb6402e7a556fa9e76e0b45ddaadd81` |
+| SHA-256 | `da75f769d4e95f158abedf385aa6c3b1f6eb85da75a481200966f0baae42f852` |
 | 内核 | v7.3.8（`5c9866169944`）+ `patches/` 里的 4 个补丁，裸 `Image`，10,852,360 字节 |
-| 源码标识 | `3f4147c`，由补丁清单的哈希推导；设备上 `uname -a` 会显示 `7.3.8+3f4147c-dirty … (builder@pro5-build) … #1 … 2026-12-06 09:19:17 +0900` |
+| 源码标识 | `99ec13c`，由补丁清单的哈希推导；设备上 `uname -a` 会显示 `7.3.8+99ec13c-dirty … (builder@pro5-build) … #1 … 2026-12-06 09:19:17 +0900` |
 | 编译器 | 本机 Homebrew clang 23.1.7（见 TD-26；沙箱 GCC 版尚未构建） |
 | ramdisk | BusyBox 1.37.0 静态版，gzip 后 1,035,694 字节 |
 | 设备树 | 编在内核里（`arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts`），镜像里没有单独的 dtb |
 
 同一份源码在本机重建得到逐字节相同的内核（已验证：无改动重建、删目录从零重建）。构建记录在 `out/host-build/BUILD-INFO.txt`。
+
+## 1.1 首次上机结果（2026-12-13，历史记录）
+
+第一版镜像（源码标识 `3f4147c`）刷入后内核跑到 `samsung_serial_init` 即死，未达 USB。死因通过 ramoops 黑匣子闭环定位（方法见 TD-12/TD-29，日志 `docs/first-boot-ramoops-extract.log`）：**bootloader 没有使能架构系统计数器**，时间戳全部冻结、第一个依赖 jiffies 的调用挂死。第二版镜像（本文件所述，`99ec13c`）已改为 MCT 供时钟源与时钟事件（补丁③扩为"本板所需时钟门控"：`pclk_mct` 门控 + PERIC 两路 CRITICAL），设备树禁用架构定时器节点并新增 MCT 节点。`fastboot boot` 路径同日已两度验证不可用（`usb_read` 失败），故本版仍需刷入测试。
 
 已在本机验证的：头部各地址与原厂镜像一致；kernel、ramdisk 与源文件逐字节相同；打包工具用原厂镜像做过正对照（重打包结果与原厂文件逐字节一致）；设备树在内核里恰好一份；initramfs 归档结构合法；`/init` 的控制流在主机上用 dash 跑过 6 个场景。
 

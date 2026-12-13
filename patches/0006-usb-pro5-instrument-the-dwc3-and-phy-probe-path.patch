@@ -1,0 +1,363 @@
+diff --git a/drivers/phy/samsung/phy-exynos5-usbdrd.c b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+index 087d552eb..f11107e4b 100644
+--- a/drivers/phy/samsung/phy-exynos5-usbdrd.c
++++ b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+@@ -12,6 +12,7 @@
+ #include <linux/clk.h>
+ #include <linux/delay.h>
+ #include <linux/io.h>
++#include <asm/sysreg.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -712,6 +713,7 @@ static int exynos5_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
+ {
+ 	u32 reg;
+ 
++	pr_info("PRO5DBG: pipe3_init enter\n");
+ 	reg = readl(phy_drd->reg_phy + EXYNOS5_DRD_PHYPARAM1);
+ 	/* Set Tx De-Emphasis level */
+ 	reg &= ~PHYPARAM1_PCS_TXDEEMPH;
+@@ -867,6 +869,7 @@ static int exynos5_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
+ {
+ 	u32 reg;
+ 
++	pr_info("PRO5DBG: utmi_init enter\n");
+ 	reg = readl(phy_drd->reg_phy + EXYNOS5_DRD_PHYPARAM0);
+ 	/* Set Loss-of-Signal Detector sensitivity */
+ 	reg &= ~PHYPARAM0_REF_LOSLEVEL;
+@@ -896,13 +899,52 @@ static int exynos5_usbdrd_phy_init(struct phy *phy)
+ 	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+ 	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
+ 
++	pr_info("PRO5DBG: phy_init enter\n");
+ 	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
++	pr_info("PRO5DBG: phy_init clks enabled, touching registers\n");
+ 	if (ret)
+ 		return ret;
+ 
++	pr_info("PRO5DBG: phy_init aclk=%lu\n",
++		clk_get_rate(phy_drd->clks[0].clk));
++
++	/*
++	 * The reference clock (and the PHY block clocks derived from it) used to
++	 * be enabled only in phy_power_on(), which runs after phy_init(). On
++	 * boards where the bootloader leaves the USB PHY clocked that is fine;
++	 * this bootloader does not, and the SS PLL then has nothing to lock to.
++	 * Turn them on for the duration of init.
++	 */
++	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_core_clks,
++				      phy_drd->core_clks);
++	if (ret) {
++		pr_info("PRO5DBG: core clks failed %d\n", ret);
++		clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks,
++					   phy_drd->clks);
++		return ret;
++	}
++	pr_info("PRO5DBG: phy_init core clks ref=%lu pipe=%lu utmi=%lu itp=%lu\n",
++		clk_get_rate(phy_drd->core_clks[0].clk),
++		clk_get_rate(phy_drd->core_clks[1].clk),
++		clk_get_rate(phy_drd->core_clks[2].clk),
++		clk_get_rate(phy_drd->core_clks[3].clk));
++
++	if (inst->reg_pmu && inst->phy_cfg->phy_isol) {
++		u32 pmu;
++
++		regmap_read(inst->reg_pmu, inst->pmu_offset, &pmu);
++		pr_info("PRO5DBG: PMU phy ctrl before isol=%08x\n", pmu);
++		inst->phy_cfg->phy_isol(inst, false);
++		regmap_read(inst->reg_pmu, inst->pmu_offset, &pmu);
++		pr_info("PRO5DBG: PMU phy ctrl after isol=%08x\n", pmu);
++	} else {
++		pr_info("PRO5DBG: no PMU regmap, skipping isolation release\n");
++	}
++
+ 	/* Reset USB 3.0 PHY */
+ 	writel(0x0, phy_drd->reg_phy + EXYNOS5_DRD_PHYREG0);
+ 	writel(0x0, phy_drd->reg_phy + EXYNOS5_DRD_PHYRESUME);
++	pr_info("PRO5DBG: phy_init PHYREG0/RESUME written\n");
+ 
+ 	/*
+ 	 * Setting the Frame length Adj value[6:1] to default 0x20
+@@ -911,19 +953,24 @@ static int exynos5_usbdrd_phy_init(struct phy *phy)
+ 	reg =	LINKSYSTEM_XHCI_VERSION_CONTROL |
+ 		FIELD_PREP(LINKSYSTEM_FLADJ, 0x20);
+ 	writel(reg, phy_drd->reg_phy + EXYNOS5_DRD_LINKSYSTEM);
++	pr_info("PRO5DBG: phy_init LINKSYSTEM written\n");
+ 
++	pr_info("PRO5DBG: phy_init reading PHYPARAM0\n");
+ 	reg = readl(phy_drd->reg_phy + EXYNOS5_DRD_PHYPARAM0);
+ 	/* Select PHY CLK source */
+ 	reg &= ~PHYPARAM0_REF_USE_PAD;
+ 	writel(reg, phy_drd->reg_phy + EXYNOS5_DRD_PHYPARAM0);
++	pr_info("PRO5DBG: phy_init PHYPARAM0 written\n");
+ 
+ 	/* This bit must be set for both HS and SS operations */
+ 	reg = readl(phy_drd->reg_phy + EXYNOS5_DRD_PHYUTMICLKSEL);
+ 	reg |= PHYUTMICLKSEL_UTMI_CLKSEL;
+ 	writel(reg, phy_drd->reg_phy + EXYNOS5_DRD_PHYUTMICLKSEL);
+ 
++	pr_info("PRO5DBG: phy_init base registers written, calling cfg\n");
+ 	/* UTMI or PIPE3 specific init */
+ 	ret = inst->phy_cfg->phy_init(phy_drd);
++	pr_info("PRO5DBG: phy_init cfg returned\n");
+ 	if (ret)
+ 		goto disable_clks;
+ 
+@@ -941,15 +988,49 @@ static int exynos5_usbdrd_phy_init(struct phy *phy)
+ 		/* Reset the port */
+ 		PHYCLKRST_PORTRESET;
+ 
++	pr_info("PRO5DBG: phy_init enabling refclk/PLL (PHYCLKRST)\n");
+ 	writel(reg, phy_drd->reg_phy + EXYNOS5_DRD_PHYCLKRST);
++	pr_info("PRO5DBG: phy_init PHYCLKRST written, settling\n");
+ 
+-	fsleep(10);
++	/*
++	 * Round 12: neither udelay (spins on CNTVCT) nor msleep (waits for a
++	 * clockevent) can be trusted before the counter situation is known, so
++	 * the 10 us settle is a plain bounded loop here, and the architecture
++	 * counter registers are dumped to find out which of them move.
++	 */
++	pr_info("PRO5DBG: sysreg cntfrq=%llu cntvct=%llu cntpct=%llu cntkctl=%llu\n",
++		read_sysreg(cntfrq_el0), read_sysreg(cntvct_el0),
++		read_sysreg(cntpct_el0), read_sysreg(cntkctl_el1));
++	{
++		int i;
++
++		for (i = 0; i < 2000; i++)
++			cpu_relax();
++	}
++	pr_info("PRO5DBG: phy_init settle done (busy loop) cntvct=%llu\n",
++		read_sysreg(cntvct_el0));
++	pr_info("PRO5DBG: phy_init PHYCLKRST readback=%08x\n",
++		readl(phy_drd->reg_phy + EXYNOS5_DRD_PHYCLKRST));
+ 
+ 	reg &= ~PHYCLKRST_PORTRESET;
+ 	writel(reg, phy_drd->reg_phy + EXYNOS5_DRD_PHYCLKRST);
++	pr_info("PRO5DBG: phy_init PORTRESET cleared\n");
+ 
+ disable_clks:
+-	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
++	/*
++	 * Round 15: the first DWC3 core register access right after this
++	 * function returns (dwc3_enable_susphy reading GUSB3PIPECTL) dies with
++	 * a synchronous external abort, i.e. the USB block stops answering on
++	 * the bus. Keep the clocks running on the success path; only an error
++	 * still tears them down.
++	 */
++	if (ret) {
++		clk_bulk_disable_unprepare(phy_drd->drv_data->n_core_clks,
++					   phy_drd->core_clks);
++		clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
++	} else {
++		pr_info("PRO5DBG: phy_init keeping clocks enabled\n");
++	}
+ 
+ 	return ret;
+ }
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index fd5c2cd36..8a78418c5 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -335,7 +335,9 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
+ 	reg = dwc3_readl(dwc, DWC3_DCTL);
+ 	reg |= DWC3_DCTL_CSFTRST;
+ 	reg &= ~DWC3_DCTL_RUN_STOP;
++	pr_info("PRO5DBG: soft_reset writing DCTL=%08x\n", reg);
+ 	dwc3_gadget_dctl_write_safe(dwc, reg);
++	pr_info("PRO5DBG: soft_reset DCTL written, polling CSRST\n");
+ 
+ 	/*
+ 	 * For DWC_usb31 controller 1.90a and later, the DCTL.CSFRST bit
+@@ -358,9 +360,11 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
+ 	} while (--retries);
+ 
+ 	dev_warn(dwc->dev, "DWC3 controller soft reset failed.\n");
++	pr_info("PRO5DBG: soft_reset timed out, DCTL=%08x\n", reg);
+ 	return -ETIMEDOUT;
+ 
+ done:
++	pr_info("PRO5DBG: soft_reset completed\n");
+ 	/*
+ 	 * For DWC_usb31 controller 1.80a and prior, once DCTL.CSFRST bit
+ 	 * is cleared, we must wait at least 50ms before accessing the PHY
+@@ -809,17 +813,21 @@ static int dwc3_phy_setup(struct dwc3 *dwc)
+ 	int i;
+ 	int ret;
+ 
++	pr_info("PRO5DBG: phy_setup enter ss_ports=%d hs_ports=%d\n",
++		dwc->num_usb3_ports, dwc->num_usb2_ports);
+ 	for (i = 0; i < dwc->num_usb3_ports; i++) {
+ 		ret = dwc3_ss_phy_setup(dwc, i);
+ 		if (ret)
+ 			return ret;
+ 	}
++	pr_info("PRO5DBG: phy_setup SS done\n");
+ 
+ 	for (i = 0; i < dwc->num_usb2_ports; i++) {
+ 		ret = dwc3_hs_phy_setup(dwc, i);
+ 		if (ret)
+ 			return ret;
+ 	}
++	pr_info("PRO5DBG: phy_setup HS done\n");
+ 
+ 	return 0;
+ }
+@@ -1355,9 +1363,11 @@ int dwc3_core_init(struct dwc3 *dwc)
+ 
+ 	hw_mode = DWC3_GHWPARAMS0_MODE(dwc->hwparams.hwparams0);
+ 
++	pr_info("PRO5DBG: dwc3_core_init enter\n");
+ 	ret = dwc3_phy_setup(dwc);
+ 	if (ret)
+ 		return ret;
++	pr_info("PRO5DBG: dwc3_phy_setup done\n");
+ 
+ 	if (!dwc->ulpi_ready) {
+ 		ret = dwc3_core_ulpi_init(dwc);
+@@ -1380,13 +1390,17 @@ int dwc3_core_init(struct dwc3 *dwc)
+ 		dwc->phys_ready = true;
+ 	}
+ 
++	pr_info("PRO5DBG: dwc3_phy_init next (PHY registers from here)\n");
+ 	ret = dwc3_phy_init(dwc);
+ 	if (ret)
+ 		goto err_exit_ulpi;
++	pr_info("PRO5DBG: dwc3_phy_init done\n");
+ 
++	pr_info("PRO5DBG: dwc3_core_soft_reset next\n");
+ 	ret = dwc3_core_soft_reset(dwc);
+ 	if (ret)
+ 		goto err_exit_phy;
++	pr_info("PRO5DBG: dwc3_core_soft_reset done\n");
+ 
+ 	/*
+ 	 * Write Linux Version Code to our GUID register so it's easy to figure
+@@ -2313,6 +2327,8 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
+ 
+ 	dwc->regs	= regs;
+ 	dwc->regs_size	= resource_size(&dwc_res);
++	pr_info("PRO5DBG: dwc3 regs mapped at %llx size %x\n",
++		(u64)res->start, (u32)resource_size(&dwc_res));
+ 
+ 	dwc3_get_properties(dwc);
+ 
+@@ -2341,7 +2357,9 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
+ 	ret = dwc3_clk_enable(dwc);
+ 	if (ret)
+ 		goto err_assert_reset;
++	pr_info("PRO5DBG: dwc3 core clocks enabled\n");
+ 
++	pr_info("PRO5DBG: reading GHWPARAMS0 (first core register access)\n");
+ 	if (!dwc3_core_is_valid(dwc)) {
+ 		dev_err(dwc->dev, "this is not a DesignWare USB3 DRD Core\n");
+ 		ret = -ENODEV;
+@@ -2350,6 +2368,7 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
+ 
+ 	dev_set_drvdata(dev, dwc);
+ 	dwc3_cache_hwparams(dwc);
++	pr_info("PRO5DBG: hwparams0=%08x\n", dwc->hwparams.hwparams0);
+ 
+ 	if (!dev_is_pci(dwc->sysdev) &&
+ 	    DWC3_GHWPARAMS0_AWIDTH(dwc->hwparams.hwparams0) == 64) {
+@@ -2395,6 +2414,7 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
+ 		goto err_free_event_buffers;
+ 	}
+ 
++	pr_info("PRO5DBG: dwc3_probe reached core init stage\n");
+ 	ret = dwc3_get_dr_mode(dwc);
+ 	if (ret)
+ 		goto err_free_event_buffers;
+@@ -2522,10 +2542,12 @@ static int dwc3_core_init_for_resume(struct dwc3 *dwc)
+ 		return ret;
+ 
+ 	ret = dwc3_clk_enable(dwc);
++	pr_info("PRO5DBG: dwc3 clocks enabled, touching core registers\n");
+ 	if (ret)
+ 		goto assert_reset;
+ 
+ 	ret = dwc3_core_init(dwc);
++	pr_info("PRO5DBG: dwc3_core_init returned\n");
+ 	if (ret)
+ 		goto disable_clks;
+ 
+diff --git a/drivers/usb/dwc3/dwc3-exynos.c b/drivers/usb/dwc3/dwc3-exynos.c
+index e934f94e8..41d64abf5 100644
+--- a/drivers/usb/dwc3/dwc3-exynos.c
++++ b/drivers/usb/dwc3/dwc3-exynos.c
+@@ -13,6 +13,7 @@
+ #include <linux/slab.h>
+ #include <linux/platform_device.h>
+ #include <linux/clk.h>
++#include <linux/io.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+ #include <linux/regulator/consumer.h>
+@@ -56,6 +57,34 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
+ 	exynos->suspend_clk_idx = driver_data->suspend_clk_idx;
+ 
+ 	platform_set_drvdata(pdev, exynos);
++	pr_info("PRO5DBG: dwc3-exynos probe enter, %d clocks\n", exynos->num_clks);
++
++	/*
++	 * Round 13: before making the Exynos MCT the system timer, find out
++	 * whether its registers can be touched at all. Rounds 2-4 enabled the
++	 * node and the machine died inside time_init, before pstore existed, so
++	 * there was never a log to look at. Read the free running counter twice
++	 * from here: the marker prints, the value is real, the bus is alive.
++	 */
++	{
++		void __iomem *mct = ioremap(0x101c0000, 0x800);
++		u32 lo, hi, lo2, hi2;
++		int k;
++
++		if (!mct) {
++			pr_info("PRO5DBG: mct ioremap failed\n");
++		} else {
++			lo = readl(mct + 0x100);
++			hi = readl(mct + 0x104);
++			for (k = 0; k < 5000; k++)
++				cpu_relax();
++			lo2 = readl(mct + 0x100);
++			hi2 = readl(mct + 0x104);
++			pr_info("PRO5DBG: mct frc=%08x%08x then=%08x%08x\n",
++				hi, lo, hi2, lo2);
++			iounmap(mct);
++		}
++	}
+ 
+ 	for (i = 0; i < exynos->num_clks; i++) {
+ 		exynos->clks[i] = devm_clk_get(dev, exynos->clk_names[i]);
+@@ -66,6 +95,7 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
++	pr_info("PRO5DBG: dwc3-exynos clocks resolved\n");
+ 	for (i = 0; i < exynos->num_clks; i++) {
+ 		ret = clk_prepare_enable(exynos->clks[i]);
+ 		if (ret) {
+@@ -74,6 +104,7 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
+ 			return ret;
+ 		}
+ 	}
++	pr_info("PRO5DBG: dwc3-exynos clocks enabled\n");
+ 
+ 	if (exynos->suspend_clk_idx >= 0)
+ 		clk_prepare_enable(exynos->clks[exynos->suspend_clk_idx]);
+@@ -88,6 +119,7 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
+ 		dev_err(dev, "Failed to enable VDD33 supply\n");
+ 		goto vdd33_err;
+ 	}
++	pr_info("PRO5DBG: dwc3-exynos vdd33 on\n");
+ 
+ 	exynos->vdd10 = devm_regulator_get(dev, "vdd10");
+ 	if (IS_ERR(exynos->vdd10)) {
+@@ -99,6 +131,7 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
+ 		dev_err(dev, "Failed to enable VDD10 supply\n");
+ 		goto vdd10_err;
+ 	}
++	pr_info("PRO5DBG: dwc3-exynos vdd10 on, populating core\n");
+ 
+ 	if (node) {
+ 		ret = of_platform_populate(node, NULL, NULL, dev);

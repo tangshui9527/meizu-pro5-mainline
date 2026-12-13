@@ -40,11 +40,18 @@ emit 0001-arm64-let-a-built-in-device-tree-replace-the-bootloader-one.patch \
 	arch/arm64/Kconfig arch/arm64/kernel/setup.c
 emit 0002-clocksource-arm_arch_timer-read-the-physical-counter-when-firmwar.patch \
 	drivers/clocksource/Kconfig drivers/clocksource/arm_arch_timer.c
-emit 0003-clk-samsung-exynos7-keep-the-PERIC-interface-clocks-on.patch \
-	drivers/clk/samsung/clk-exynos7.c
+emit 0003-clk-samsung-exynos7-add-the-clock-gates-this-board-needs.patch \
+	drivers/clk/samsung/clk-exynos7.c include/dt-bindings/clock/exynos7-clk.h
 emit 0004-arm64-dts-exynos-add-the-Meizu-Pro-5-and-its-headless-config.patch \
 	arch/arm64/boot/dts/exynos/Makefile arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts \
 	arch/arm64/configs/pro5_headless_defconfig
+emit 0005-watchdog-s3c2410-arm-the-watchdog-before-any-known-hang-on-the-pro-5.patch \
+	drivers/watchdog/s3c2410_wdt.c
+emit 0006-usb-pro5-instrument-the-dwc3-and-phy-probe-path.patch \
+	drivers/usb/dwc3/dwc3-exynos.c drivers/usb/dwc3/core.c \
+	drivers/phy/samsung/phy-exynos5-usbdrd.c
+emit 0007-clocksource-exynos-mct-start-the-frc-and-feed-the-delay-loop.patch \
+	drivers/clocksource/exynos_mct.c arch/arm64/lib/delay.c
 
 BASE=$(cd "$TREE" && git rev-parse HEAD)
 COVERED=$(for f in "$OUT"/0*.patch; do grep '^diff --git ' "$f"; done |

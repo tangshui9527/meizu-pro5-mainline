@@ -56,18 +56,36 @@ if ! kill -0 "$DMESG_PID" 2>/dev/null; then
 	log "this busybox has no dmesg -w; following /dev/kmsg instead"
 	cat /dev/kmsg >> /tmp/dmesg.log 2>/dev/null &
 fi
+
+# The watchdog was armed at driver probe (30 s, kernel command line). Feed
+# it for as long as this userspace lives: any hang, anywhere, then becomes
+# a warm reset whose ramoops log survives.
+if [ -w /dev/watchdog ]; then
+	log "watchdog feeder started"
+	# One long-lived descriptor. Reopening it every five seconds made the
+	# driver print "watchdog did not stop!" on every close and buried the
+	# log around the interesting moment.
+	( exec 3>/dev/watchdog 2>/dev/null || exit 0
+		while :; do
+			printf '1' >&3 2>/dev/null || exit 0
+			sleep 5
+		done ) &
+else
+	log "no /dev/watchdog: the probe-time arming is the only line of defense"
+fi
 mkdir -p /sys/fs/pstore /tmp/pstore
 if mount -t pstore pstore /sys/fs/pstore 2>/dev/null; then
 	cp /sys/fs/pstore/* /tmp/pstore/ 2>/dev/null
 fi
 
-MODE=ncm
+MODE=ecm
 for arg in $(cat /proc/cmdline 2>/dev/null); do
 	case "$arg" in
-	gadget=ncm | gadget=rndis) MODE=${arg#gadget=} ;;
+	gadget=ncm | gadget=rndis | gadget=ecm) MODE=${arg#gadget=} ;;
 	esac
 done
 case "$MODE" in
+ecm) NET_IP=172.16.44.1; HOST_IP=172.16.44.2 ;;
 ncm) NET_IP=172.16.42.1; HOST_IP=172.16.42.2 ;;
 rndis) NET_IP=172.16.43.1; HOST_IP=172.16.43.2 ;;
 esac
@@ -127,9 +145,22 @@ if [ -d "$CONFIG/usb_gadget" ]; then
 		log "no UDC after 60s: the USB controller driver did not probe"
 	fi
 
+	# The netdev behind the network function appears asynchronously after
+	# the bind, and asking for its name too early returns an empty string.
+	# Wait for it, then say what the kernel actually created.
+	i=0
+	while [ ! -d /sys/class/net/usb0 ] && [ "$i" -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	log "net devices: $(cat /proc/net/dev 2>/dev/null | tr '\n' ' ')"
 	NET_IF=$(cat "$G/functions/$MODE.usb0/ifname" 2>/dev/null)
-	[ -n "$NET_IF" ] && ifconfig "$NET_IF" "$NET_IP" netmask 255.255.255.0 up \
-		&& log "$NET_IF: $NET_IP/24, host side $HOST_IP"
+	[ -n "$NET_IF" ] || NET_IF=usb0
+	if ifconfig "$NET_IF" "$NET_IP" netmask 255.255.255.0 up 2>/dev/null; then
+		log "$NET_IF: $NET_IP/24, host side $HOST_IP"
+	else
+		log "ifconfig $NET_IF failed; /sys/class/net holds: $(ls /sys/class/net 2>/dev/null | tr '\n' ' ')"
+	fi
 else
 	log "no USB gadget support in the kernel: usb_gadget is missing from configfs"
 fi

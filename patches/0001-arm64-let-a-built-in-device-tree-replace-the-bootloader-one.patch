@@ -33,7 +33,7 @@ index d353c6738..7eb40f111 100644
  	bool
  
 diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
-index 29c6100f0..4b0cee990 100644
+index 29c6100f0..89318fcb9 100644
 --- a/arch/arm64/kernel/setup.c
 +++ b/arch/arm64/kernel/setup.c
 @@ -27,6 +27,10 @@
@@ -47,7 +47,18 @@ index 29c6100f0..4b0cee990 100644
  #include <linux/efi.h>
  #include <linux/psci.h>
  #include <linux/sched/task.h>
-@@ -167,14 +171,78 @@ static void __init smp_build_mpidr_hash(void)
+@@ -58,6 +62,10 @@
+ static int num_standard_resources;
+ static struct resource *standard_resources;
+ 
++#ifdef CONFIG_S3C2410_WATCHDOG
++void __init pro5_early_watchdog_arm(void);
++#endif
++
+ phys_addr_t __fdt_pointer __initdata;
+ u64 mmu_enabled_at_boot __initdata;
+ 
+@@ -167,14 +175,78 @@ static void __init smp_build_mpidr_hash(void)
  		pr_warn("Large number of MPIDR hash buckets detected\n");
  }
  
@@ -127,7 +138,7 @@ index 29c6100f0..4b0cee990 100644
  
  	/*
  	 * dt_virt is a fixmap address, hence __pa(dt_virt) can't be used.
-@@ -196,8 +264,10 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
+@@ -196,8 +268,10 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
  			cpu_relax();
  	}
  
@@ -138,7 +149,20 @@ index 29c6100f0..4b0cee990 100644
  
  	name = of_flat_dt_get_machine_name();
  	if (!name)
-@@ -338,8 +408,17 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
+@@ -289,6 +363,12 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
+ 	early_fixmap_init();
+ 	early_ioremap_init();
+ 
++#ifdef CONFIG_S3C2410_WATCHDOG
++	/* TD-17: arm the watchdog before anything this board hangs on; the
++	 * driver probe re-arms it later and /init feeds it. */
++	pro5_early_watchdog_arm();
++#endif
++
+ 	setup_machine_fdt(__fdt_pointer);
+ 
+ 	/*
+@@ -338,8 +418,17 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
  	/* Parse the ACPI tables for possible boot-time configuration */
  	acpi_boot_table_init();
  

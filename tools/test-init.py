@@ -51,15 +51,15 @@ exit 0""",
 
 # (name, kernel cmdline, udc name, gadget support, dmesg -w, what the log must say)
 SCENARIOS = [
-    ("ncm", "", "15500000.dwc3", True, True,
-     ["usb gadget mode: ncm, device 172.16.42.1/24, host 172.16.42.2",
-      "gadget bound to UDC 15500000.dwc3 after 0s", "usb0: 172.16.42.1/24, host side 172.16.42.2",
+    ("ecm (the default)", "", "15500000.dwc3", True, True,
+     ["usb gadget mode: ecm, device 172.16.44.1/24, host 172.16.44.2",
+      "gadget bound to UDC 15500000.dwc3 after 0s", "usb0: 172.16.44.1/24, host side 172.16.44.2",
       "telnetd listening on port 23"]),
     ("rndis", "gadget=rndis panic=10", "15500000.dwc3", True, True,
      ["usb gadget mode: rndis, device 172.16.43.1/24, host 172.16.43.2",
       "gadget bound to UDC 15500000.dwc3", "usb0: 172.16.43.1/24, host side 172.16.43.2"]),
-    ("unknown gadget name falls back to ncm", "gadget=ether", "xhci-hcd.0.auto", True, True,
-     ["usb gadget mode: ncm, device 172.16.42.1/24", "gadget bound to UDC xhci-hcd.0.auto"]),
+    ("unknown gadget name falls back to ecm", "gadget=ether", "xhci-hcd.0.auto", True, True,
+     ["usb gadget mode: ecm, device 172.16.44.1/24", "gadget bound to UDC xhci-hcd.0.auto"]),
     ("no UDC", "", "", True, True,
      ["no UDC after 60s: the USB controller driver did not probe", "telnetd listening on port 23"]),
     ("no gadget support", "", "15500000.dwc3", False, True,
@@ -188,18 +188,21 @@ def run(script, init, name, cmdline, udc, gadget, dmesg_w, must_say, wait_second
 
         g = os.path.join(root, "sys/kernel/config/usb_gadget/pro5")
         if gadget:
-            mode = "rndis" if "gadget=rndis" in cmdline else "ncm"
+            mode = "rndis" if "gadget=rndis" in cmdline else (
+                "ncm" if "gadget=ncm" in cmdline else "ecm")
             for link in (f"{mode}.usb0", "acm.usb0"):
                 if not os.path.islink(os.path.join(g, "configs/c.1", link)):
                     failed.append(f"{link} is not linked into the configuration")
-            other = "rndis" if mode == "ncm" else "ncm"
-            if os.path.exists(os.path.join(g, "functions", f"{other}.usb0")):
-                failed.append(f"the {other} function exists in {mode} mode")
+            for other in ("ecm", "ncm", "rndis"):
+                if other != mode and os.path.exists(
+                        os.path.join(g, "functions", f"{other}.usb0")):
+                    failed.append(f"the {other} function exists in {mode} mode")
             if udc:
                 with open(os.path.join(g, "UDC")) as f:
                     if f.read().strip() != udc:
                         failed.append("UDC does not hold the controller name")
-                ip = "172.16.43.1" if mode == "rndis" else "172.16.42.1"
+                ip = {"rndis": "172.16.43.1", "ncm": "172.16.42.1",
+                      "ecm": "172.16.44.1"}[mode]
                 if f"ifconfig usb0 {ip} netmask 255.255.255.0 up" not in calls:
                     failed.append("the network interface was not configured")
                 with open(os.path.join(root, "etc/udhcpd.conf")) as f:

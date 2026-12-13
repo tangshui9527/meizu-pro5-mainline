@@ -18,6 +18,7 @@ CHECKS = [
     ("ramoops", r'ramoops@60000000 \{.*?\};'),
     ("fin_pll", r'clock \{[^}]*clock-frequency = [^;]+;'),
     ("timer", r'\t?timer \{.*?\};'),
+    ("mct", r'timer@101c0000 \{.*?\};'),
     ("serial_2", r'serial@14c30000 \{.*?\};'),
     ("dwc3 core", r'usb@0 \{.*?\};'),
     ("usbdrd glue", r'usb@15400000 \{.*?\};'),

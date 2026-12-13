@@ -1,0 +1,325 @@
+# 首次上机失败的 ramoops 日志提取（2026-12-13）
+#
+# 来源：测试内核（v7.3.8+3f4147c-dirty）首次刷入后未达 USB，设备在 panic=10
+# 热重启循环中经按键进入 fastboot，刷回原厂 bootimg 启动 Android，随后从
+# Android（root）以 dd 读取物理 0x60000000 起的 ramoops 区域（console 区在
+# 0x600c0000）。提取与注解过程见 docs/tech-debt.md TD-29。
+#
+# 下文为死前最后一次启动的 308 行 printk（时间戳全部冻结在 0.000000 即为
+# 根因证据：架构系统计数器被 bootloader 关闭）。长行尾部被后续启动的写入
+# 弄花的片段已用 …<花屏> 截断标记；个别字符位翻转是热重启链上 DRAM 的
+# 位衰减，不影响判读。
+#
+# 关键行：
+#   WARNING: drivers/char/random.c:917  —— random_get_entropy() 返回 0
+#   最后行: calling samsung_serial_init —— 死于其后第一个依赖 jiffies 的调用
+
+
+[    0.000000] Linux version 7.3.8+3f4147c-di …<花屏>
+[    0.000000] printk: debug: ignoring loglevel setting.
+[    0.000000] [Firmware  …<花屏>
+[    0.000000] psci: probing for conduit method from DT.
+[    0.000000] rs …<花屏>
+[    0.000000] x2: 0000000048000000
+[    0.000000] x3: 0000000000000000
+[    0.000000] This indicates a b …<花屏>
+[    0.000000] DMA32    empty
+[    0.000000] Normal   empty
+[    0.000000] Movable zone start for each node
+[    0.000000]  …<花屏>
+[    0.000000] On node 0, zone DMA: 28672 pages in unavailable ranges
+[    0.000000] Detected VIPT I-cache on CPU0
+[    0.000010] 0SX_ gea …<花屏>
+[    0.000000] alternatives: applying boot alternatives
+[    0.000000] Kernel command line: earlycon=exynos4210,mmio32,0x14c3 …<花屏>
+[    0.000000] printk: log buffer data + meta data: 2097152 + 7340032 = 9437184 bytes
+[    0.000000] Inode-cache hash table entries: 262144 (order: 9, 2097152 bytes, linear)
+[    0.000000] software IO …<花屏>
+[    0.000000] software IO TLB: mapped [mem 0x00000000dcd00000-0x00000000dd100000] (4MB)
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=8, Nodes=1
+[    0.000000] rcu: Hierarch …<花屏>
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] Root IRQ handler:! …<花屏>
+[    0.000000] arch_timer: Enabling global workarou …<花屏>
+[    0.000000] clocksource: arch_sys_counter: mask: 0xffffffffffffff max_cycles: 0x588fu …<花屏>
+[    0.000000] WARNING: drivers/char/random.c:917 at random_init+0xf0/0x130, CPU#0: swapper/0/0
+[    0.000000] pstate: 600000c5 (nZCv daIF -PAN -UAO -TCO -DIT -SSBS BTYPE=--)
+[    0.000000] pc : random_init+0 …<花屏>
+[    0.000000] x26: 00000000ef05f8c0 x25: 0000000000000000 x24: 0000000000000004
+[    0.000000] x17: 6e6f697463656c6c x16: 6f632079706f7274 x15: 0000000000000003
+[    0.000000] x1 …<花屏>
+[    0.000000] x8 : 0000000000000000 x7 : 6f6320656c637963 x6 : 20676e697373694d
+[    0.000000] x5 : ffff00009d …<花屏>
+[    0.000000] Call trace:
+[    0.000000] random_init+0xf0/0x130 (P)
+[    0.000000] start_kernel+0x190/0x338
+[    0.000000] Calibrating delay loop (skipped), value calculated using timer frequency.. 48.00 BogoMIPS (lpj=96000)
+[    0.000000] Mountpoint-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.000000] VFS: Finished mountin …<花屏>
+[    0.000000] calling  spawn_ksoftirqd+0x0/0x70 @ 1
+[    0.000000] initsk}l1spe …<花屏>
+[    0.000000] calling  init_umh_sysctls+0x0/0x3c @ 1
+[    0.000000] calling  migration_init+0x0/0x4c @ 1
+[    0.000000] ini|c …<花屏>
+[    0.000000] rcu:  …<花屏>
+[    0.000000] initcall srcu_b …<花屏>
+[    0.000000] calling  check_cpu_stall_init+0x0/0x30 @ 1
+[    0.000000] calling  tmigr_init+0x0/0x100 @ 1
+[    0.000000] calling  cpu_stop_init+0x0/0xbc @ 1
+[    0.000000] initcall cpu_stop_init+0x0/0xbc returned 2 agt …<花屏>
+[    0.000000] calling  init_fs_inode_sysctls+0x0/0x3c @ 1
+[    0.000000] initcall init_fs_inode_sysctls+0x0/0x3c returned 0 after 0 usecs
+[    0.000000] calling  init_fs_locks_sysctls+0x0/0x3c @ 1
+[    0.000000] initcall init_fs_l …<花屏>
+[    0.000000] calling  dummy_timer_register+0x0/0x3c @ 1
+[    0.000000] initcall  …<花屏>
+[    0.000000] SMP: Total of 1 processors activated.
+[    0.000000] CPU: All CPU(s) started at EL1
+[    0.000000] Memory: 2552640K/2637824K available (6080K kernel code, 742K rwdata, …<花屏>
+[    0.000000] calling  param_sysfs_init+0x0/0x60 @ 1
+[    0.000000] initcall param_sysfs_init+0x0/0x60 …<花屏>
+[    0.000000] calling  ipc_ns_init+0x0/0x38 @ 1
+[    0.000000] initcall ipc_ns_init+0x0/ …<花屏>
+[    0.000000] calling  mmap_min_addr_init+0x0/0x4c @ 1
+[    0.000000] initcall mmap_min_addr_init;p}p?0 …<花屏>
+[    0.000000] entering initcall level: core
+[    0.000000] calling  fpsimd_init+0x0/0xa4 …<花屏>
+[    0.000000] initcall tagged_addr_init+0x0/0x3c returned 0 after 0 usecs
+[    0.000000] calling  init_amu_fie+0x0/0x40 @ 1
+[    0.000000] initcall map_entry_trampoline+0x0/0x140 returned 0 after 0 usecs
+[    0.000000] calling  wq_sysfs_init+0x0/0x2c @ …<花屏>
+[    0.000000] calling  pm_init+0x0/0x68 @ 1
+[    0.000000] calling  posixtimer_init+0x0/0x104 @ 1
+[    0.000000] calling  futex_init+0x0/0x2c8 @ 1
+[    0.000000] futex hash table entries: 2048 (131072 by …<花屏>
+[    0.000000] initcall cgroup_wq_init+0x0/0x88 returned 0 after 0 usecs
+[    0.000000] c …<花屏>
+[    0.000000] initcall fsnotify_init+0x0/0x3c returned 0 after 0 usecs
+[    0.000000] calling …<花屏>
+[    0.000000] initcall init_script_binfmt+0x0/0x2c returned 0 after 0 usecs
+[    0.000000] calli …<花屏>
+[    0.000000] initcall debugfs_init+0x0/0x118 returned 0 after 0 usecs
+[    0.000000] calling  pinctrl …<花屏>
+[    0.000000] initcall gpiolib_dev_init+0x0/0x1f8 returned 0 after 0 usecs
+[    0.000000] calling  artpec8_cmu_ …<花屏>
+[    0.000000] initcall artpec9_cmu_init+0x0/0x30 returned 0 after 0 usecs
+[    0.000000] calling  exynos543 …<花屏>
+[    0.000000] initcall exynos2200_cmu_init+0x0/0x30 returned 0 after 0 usecs
+[    0.000000] call{no …<花屏>
+[    0.000000] initcall exynos7885_cmu_init+0x0/0x30 returned 0 after 0 usecs
+[    0.000000] initcall exynos8895_cmu_init+0x0/0x30 returned 0 after 04u …<花屏>
+[    0.000000] calling  exynosautov9_cmu_init+0x0/0x30 @ 1
+[    0.000000] initcall exynosautov9_cmu_init+0x0/0x30 re …<花屏>
+[    0.000000] calling  gs101_cmu_init+0x0/0x30 @ 1
+[    0.000000] initcall gs101_cmu_init …<花屏>
+[    0.000000] calling  genpd_bus_init+0x0/0xb8 @ 1
+[    0.000000] i …<花屏>
+[    0.000000] initcall regulator_init+0x0/0xf0 returned 0 after p …<花屏>
+[    0.000000] initcall component_debug_init+0x0/0x38 returned 0 after 0 …<花屏>
+[    0.000000] calling  free_raw_capacity+0x0/0x38 @ 1
+[    0.000000] initcall free_raw_capacity+0x0/0x38 returned 0 after(0" …<花屏>
+[    0.000000] calling  arch_timer_evtstrm_register+0x0/0x5c @ 1
+[    0.000000] initcall arch_timer_evtstrm_register+0x0 …<花屏>
+[    0.000000] calling  net_inuse_init+0x0/0x34 @ 1
+[    0.000000] initcall net_inuse_init+0x0/0x34 returned 0( …<花屏>
+[    0.000000] calling  init_default_flow_dissectors+0x0/0x64 @ 1
+[    0.000000] initcall init_default_flow_diss …<花屏>
+[    0.000000] initcall netlink_proto_init+0x0/0xe4 returned 0 after 0 usecs
+[    0.000000]  …<花屏>
+[    0.000000] calling  debug_monitors_init+0x0/0x3c @ 1
+[    0.000000] initcall debug_monitors_init+0x0/0x3c returned 0 after 0 us …<花屏>
+[    0.000000] calling  init_overflow_sysctl+0x0/0x3c @ 1
+[    0.000000] initcall init_overflow_sysct …<花屏>
+[    0.000000] calling  dma_atomic_pool_init+0x0/0x134 @ 1
+[    0.000000] DMA: preallocated 59r$k{S GOQ_k …<花屏>
+[    0.000000] calling  bdi_class_init+0x0/0x50 @ 1
+[    0.000000] initcall bdi_class_init+0x0/0x50 returned 0 after 0 use …<花屏>
+[    0.000000] initcall init_per_zone_wmark_min+0x0/0x2c returned 0 af …<花屏>
+[    0.000000] calling  samsung_pinctrl_drv_register+0x0/0x30 @ 1
+[    0.000000] initcall samsung_pinctrl_drv_register+0x0 …<花屏>
+[    0.000000] calling  exynos_pmu_init+0x0/0x30 @ 1
+[    0.000000] initcall exynos_pmu_init+0x0/0x30 returned x` …<花屏>
+[    0.000000] calling  vtconsole_class_init+0x0/0x100 @ 1
+[    0.000000] initcall vtconsole_class_init+0x0/0x100  …<花屏>
+[    0.000000] calling  devlink_class_init+0x0/0x58 @ 1
+[    0.000000] initcall devlink_class_init+0x0/0x5 …<花屏>
+[    0.000000] calling  kobject_uevent_init+0x0/0x24 @ 1
+[    0.000000] initcall kobject_uevent_init+0 …<花屏>
+[    0.000000] initcall reserve_memblock_reserved_regions+0x0/0x130 returned 0 after 0 usecs
+[    0.000000] (cql|yng$ ~ts …<花屏>
+[    0.000000] initcall arm64_create_dummy_rsi_dev+0x0/0x40 returned 0 after 0 usecs
+[    0.000000] calling  asids_update_limit+0x0/0xac @ 1
+[    0.000000] ASID allocator initialised with 65536 entries
+[    0.000000] initcall serial_base_init+0x0/0x6c returned 0 after 0 usecs
+[    0.000000] calling  iommu_dma_init+0x0/0x1c @ 1
+[    0.000000] pstore: Using crash dump compression: deflate
+[    0.000000] printk: legacy console [ramoops-1] enas|mfN …<花屏>
+[    0.000000] probe of 60000000.ramoops with driver ramoops returned 0 after 0 usecs
+[    0.000000] probe of gpiochip0 with driver gpio_stub_drv returned 0 after 0 usecs
+[    0.000000] probe of gpiochip1 with driver gpio_stub_drv returned 0 after 0 u …<花屏>
+[    0.000000] probe of 10580000.pinctrl with driver samsung-pinctrl returned 0 ag|e …<花屏>
+[    0.000000] probe of gpiochip6 with driver gpio_stub_drv returned 0 af …<花屏>
+[    0.000000] probe of gpiochip9 with driver gpio_stub_drv returned 0 aft …<花屏>
+[    0.000000] probe of gpiochip12 with driver gpio_stub_drv returned 0 a …<花屏>
+[    0.000000] probe of gpiochip15 with driver gpio_stub_drv returned 00 …<花屏>
+[    0.000000] probe of gpiochip18 with driver gpio_stub_drv returned …<花屏>
+[    0.000000] probe of 14cd0000.pinctrl with driver samsung …<花屏>
+[    0.000000] probe of gpiochip21 with d …<花屏>
+[    0.000000] probe of gpiochip22 with driver gpio_stub_drv returned 0 after 0 usecs
+[    0.000000] probe of 14ca000 …<花屏>
+[    0.000000] probe of 10e60000.pinctrl with driver samsung-pinctrl returned 0 after 0 usecs
+[    0.000000] probe of gpiochip26 with driver gpio_stub_drv returned 0 after 0 usecs
+[    0.000000] probe of gpiochip28 with driver gpio_stub_drv returned 0 after 0 usecs
+[    0.000000] probe of gpiochip31 with driver gpio_stub_drv returned 0 after 0 usecs …<花屏>
+[    0.000000] probe of gpiochip34 with driver gpio_stub_drv returned 0 after 0 use …<花屏>
+[    0.000000] probe of gpiochip37 with driver gpio_stub_drv returned 0 after 0 uwucs*[p4!  …<花屏>
+[    0.000000] entering initcall level: subsys
+[    0.000000] calling  register_mte_tcf_prefe …<花屏>
+[    0.000000] initcall init_fork_sysctl+0x0/0x3c returned 0 after 0 usecs
+[    0.000000] initcall pid_namespace_sysctl_init+0x0/0x2c returned 0 after  …<花屏>
+[    0.000000] calling  init_rtmutex_sysctl+0x0/0x3c @ 1
+[    0.000000] initcall init_rtmutex_sysctlkp|0/0x3 …<花屏>
+[    0.000000] calling  printk_set_kthreads_ready+0x0/0x58 @ 1
+[    0.000000] initcall printk_set …<花屏>
+[    0.000000] calling  cgroup_sysfs_init+0x0/0x2c @ 1
+[    0.000000] calling  oom_init+0x0/0x7c @ 1
+[    0.000000] initca …<花屏>
+[    0.000000] calling  init_vm_util_sysctls+0x0/0x3c @ 1
+[    0.000000] initca}|$ioyw_wm …<花屏>
+[    0.000000] calling  percpu_enable_async+0x0/0x14 @ 1
+[    0.000000] calling  init_mm_sysctl+0x0/0x3c @ 1
+[    0.000000] `y~ivwqn|di …<花屏>
+[    0.000000] calling  init_admin_reserve+0x0/0x30 @ 1
+[    0.000000] calling  swap_init+0x0/0x58 @ 1
+[    0.000000] calling  init_msg_buckets+0x0/0x44 @ 1
+[    0.000000]  …<花屏>
+[    0.000000] calling  blk_ioc_init+0x0/0x74 @ 1
+[    0.000000] initcall blk_ioc …<花屏>
+[    0.000000] calling  genhd_device_init+0x0/0x68 @ 1
+[    0.000000] initcall genhd_device_ini …<花屏>
+[    0.000000] calling  sha1_mod_init+0x0/0x34 @ 1
+[    0.000000] initcall sha1_mod_init+0x0/0x34 returned 0 after 0 usecs
+[    0.000000] calling  sha256_mod_init+0x0/0x4c @ 1
+[    0.000000] initcall sha256_mod_init+0x0/0x4c returngdqp af …<花屏>
+[    0.000000] calling  gpiolib_debugfs_init+0x0/0x40 @ 1
+[    0.000000] initcall gpiolib_debugfs_init+0x0/0x40 re …<花屏>
+[    0.000000] calling  misc_init+0x0/0xd0 @ 1
+[    0.000000] initcall misc_init+0x0/0xd0 returned 0 aotmv$q }{uk …<花屏>
+[    0.000000] initcall iommu_subsys_init+0x0/0x1a8 returned 0  …<花屏>
+[    0.000000] calling  init_scsi+0x0/0x94 @ 1
+[    0.000000] SCSI subsystem initialized
+[    0.000000] calling  usb_udc_init+0x0/0x58 @ 1
+[    0.000000] calling  input_init+0x0/0x98 @ 1
+[    0.000000] initcall input_i …<花屏>
+[    0.000000] calling  hwmon_init+0x0/0x48 @ 1
+[    0.000000] initcall hwm …<花屏>
+[    0.000000] calling  devfreq_simple_ondemand_init+0x0/0x24 @ 1
+[    0.000000] initcall devf …<花屏>
+[    0.000000] calling  net_dev_init+0x0/0x29c @ 1
+[    0.000000] initcall net_ …<花屏>
+[    0.000000] calling  fib_notifier_init+0x0/0x24 @ 1
+[    0.000000] initcall fib_notifier_ini| …<花屏>
+[    0.000000] calling  ethnl_init+0x0/0x80 @ 1
+[    0.000000] initcall ethnl_init+0x0/0x80 …<花屏>
+[    0.000000] calling  sys_info_sysctl_init+0x0/0x3c @ 1
+[    0.000000] initcall sys_info_sysctl_init+0x0/0x7s(retuzn}l 00a …<花屏>
+[    0.000000] calling  init_32bit_el0_mask+0x0/0x58 @ 1
+[    0.000000] initcall init_32b …<花屏>
+[    0.000000] initcall create_debug_debugfs_entry+0x0/0x38 returned 0 after 0 usecs
+[    0.000000] cal …<花屏>
+[    0.000000] initcall irq_proc_init+0x0/0x40 returned 0 after 0 usecs
+[    0.000000] calling …<花屏>
+[    0.000000] calling  secretmem_init+0x0/0x54 @ 1
+[    0.000000] i …<花屏>
+[    0.000000] calling  init_fs_exec_sysctls+0x0/0x3c @ 1
+[    0.000000] initcall init_pipe_fs+0x0/0x8c returned 0 after 0 usecs
+[    0.000000] calling  init_fs_namei_sysctls+0x0/0x3c @ …<花屏>
+[    0.000000] initcall init_fs_dcache_sysctls+0x0/0x5c returned 0 after 0 usecs
+[    0.000000] calling  init_fs_ …<花屏>
+[    0.000000] initcall fserror_init+0x0/0x3c returned 0 after 0 usecs
+[    0.000000] calli~ …<花屏>
+[    0.000000] initcall eventpoll_init+0x0/0x14c returned 0 after 0 usecs
+[    0.000000]  …<花屏>
+[    0.000000] initcall proc_locks_init+0x0/0x40 returned 0 after 0 usecs
+[    0.000000] ceolyn …<花屏>
+[    0.000000] calling  init_vm_drop_caches_sysctls+0x0/0x3c @ 1
+[    0.000000] initcall init_vm_drop_caches_sysctls+0x0/0x3c r …<花屏>
+[    0.000000] calling  iomap_ioend_init+0x0/0x70 @ 1
+[    0.000000] initcall iomap_ioend_init+0x0/0x70 ret}ro …<花屏>
+[    0.000000] calling  proc_consoles_init+0x0/0x40 @ 1
+[    0.000000] initcall proc_consoles_init+0x0/ …<花屏>
+[    0.000000] calling  proc_devices_init+0x0/0x50 @ 1
+[    0.000000] initcall proc_devices_init+t|0/ …<花屏>
+[    0.000000] calling  proc_meminfo_init+0x0/0x4c @ 1
+[    0.000000] initcall proc_memin …<花屏>
+[    0.000000] calling  proc_uptime_init+0x0/0x4c @ 1
+[    0.000000] initcall proc_uptime …<花屏>
+[    0.000000] calling  proc_softirqs_init+0x0/0x4c @ 1
+[    0.000000] initcall proc_ …<花屏>
+[    0.000000] calling  proc_page_init+0x0/0x54 @ 1
+[    0.000000] initcall proc_pawe_m~it+0|p?qx5= …<花屏>
+[    0.000000] calling  chr_dev_init+0x0/0xc0 @ 1
+[    0.000000] initcall chr_dev_init+0x0/ …<花屏>
+[    0.000000] calling  eth_offload_init+0x0/0x28 @ 1
+[    0.000000] initcall eth_offload_ …<花屏>
+[    0.000000] calling  inet_init+0x0/0x26c @ 1
+[    0.000000] NET: Registered PF_INET`pvot …<花屏>
+[    0.000000] Table-perturb hash table entries: 65536 (or …<花屏>
+[    0.000000] TCP: Hash tables configured (establisjet …<花屏>
+[    0.000000] calling  af_unix_init+0x0/0xd0 @ 1
+[    0.000000] NET: Registered PF_UNIX …<花屏>
+[    0.000000] initcall ipv6_offload_init+0x0/0xec returned 0 after 0 usecs
+[    0.000000] calling  popuoave …<花屏>
+[    0.000000] calling  register_arm64_panic_block+0x0/0x30 @ 1
+[    0.000000] initcall register_arm64_panic_b …<花屏>
+[    0.000000] calling  aarch32_el0_sysfs_init+0x0/0x64 @ 1
+[    0.000000] initcall aavcn3r …<花屏>
+[    0.000000] calling  register_warn_debugfs+0x0/0x3c @ 1
+[    0.000000] initcall ioresources_init+0x0/0x74 returned 0 after 0 usecs
+[    0.000000] calling  timer_sysctl_init+0x0/0x34dp` …<花屏>
+[    0.000000] initcall timekeeping_init_ops+0x0/0x28 returned 0 after 0 usecs
+[    0.000000] calling  init_clocksour …<花屏>
+[    0.000000] initcall init_timer_list_procfs+0x0/0x48 returned 0 after 0 usecs
+[    0.000000] initcall clockevents_init_sysfs+0x0/0x34 returned 0 after 0 usecs
+[    0.000000] calling  kallsyms_init+0x0/0x38 @ 1
+[    0.000000] initcall kallsyms_init+0x0/0x38 returned 0 af …<花屏>
+[    0.000000] calling  ikconfig_init+0x0/0x5c @ 1
+[    0.000000] initcall ikconfig_init+0x0/0x5c returned 0  …<花屏>
+[    0.000000] calling  utsname_sysctl_init+0x0/0x34 @ 1
+[    0.000000] initcall utsname_sysctl_init+0x0/0x34 returned 0 after 0 usecs
+[    0.000000] calling  rseq_debugfs_init+0x0/0x50 @ 1
+[    0.000000] initcall rseq_debugfs_init+0x0 …<花屏>
+[    0.000000] initcall kswapd_init+0x0/0x44 returned 0 after 0 usecs
+[    0.000000] calling  e …<花屏>
+[    0.000000] initcall mm_compute_batch_init+0x0/0x88 returned 0 after 0 usecs
+[    0.000000] workingset: timestamp_bits=62 (anon: 57) max_order=20 bucket_order=0 (a~on>00y
+[    0.000000] initcall proc_vmalloc_init+0x0/0x3c returned 0 after 0 usecs
+[    0.000000] calling  memblock_init_debug …<花屏>
+[    0.000000] initcall procswaps_init+0x0/0x38 returned 0 after 0 usecs
+[    0.000000] calling  fcntl_init+0 …<花屏>
+[    0.000000] initcall proc_filesystems_init+0x0/0x4c returned 0 after 0 usecs
+[    0.000000] calling  start_dirty …<花屏>
+[    0.000000] initcall dnotify_init+0x0/0x100 returned 0 after 0 usecs
+[    0.000000] callin …<花屏>
+[    0.000000] initcall init_devpts_fs+0x0/0x50 returned 0 after 0 usecs
+[    0.000000] calling  ipc_init+0x …<花屏>
+[    0.000000] initcall ipc_sysctl_init+0x0/0x40 returned 0 after 0 usecs
+[    0.000000] calling  init_mqueue_fs+0x0/0x104 @ 9Z …<花屏>
+[    0.000000] calling  proc_genhd_init+0x0/0x64 @ 1
+[    0.000000] initcall bsg_init+0x0/0xb4 returned 0 after 0 wse …<花屏>
+[    0.000000] calling  kyber_init+0x0/0x24 @ 1
+[    0.000000] io scheduler …<花屏>
+[    0.000000] initcall io_uring_init+0x0/0xd4 returned 0 after 0 usecs
+[    0.000000] calling  percpu_counter_startup/px4op …<花屏>
+[    0.000000] initcall gicv5_iwb_platform_driver_init+0x0/0x30 returned 0 after 0 usecs
+[    0.000000] probe of soc@0 with u …<花屏>
+[    0.000000] probe of 15571800.ufs-phy with driver samsung-ufs-ph{$s …<花屏>
+[    0.000000] exynos5_usb3drd_phy 15500000.phy: supply vbus not found, using du …<花屏>
+[    0.000000] initcall exynos5_usb3drd_phy_init/uxt/0|3t r …<花屏>
+[    0.000000] calling  of_fixed_clk_driver_init+0x0/0x30 @ 1
+[    0.000000] initcall gpio_clk_driver_init+0x0/0x30 returned 0 after 0 usecs
+[    0.000000] calling  gated_fixed_cmk_drywgz_i …<花屏>
+[    0.000000] initcall n_null_init+0x0/0x2c returned 0 after 0 usecs
+[    0.000000] calling …<花屏>
+[    0.000000] initcall sysrq_init+0x0/0x68 returned 0 after 0 usecs
+[    0.000000] calling  samsung_serial_init+0

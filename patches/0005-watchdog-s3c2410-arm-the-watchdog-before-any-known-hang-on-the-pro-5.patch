@@ -1,0 +1,66 @@
+diff --git a/drivers/watchdog/s3c2410_wdt.c b/drivers/watchdog/s3c2410_wdt.c
+index e31f93db0..58b20d40d 100644
+--- a/drivers/watchdog/s3c2410_wdt.c
++++ b/drivers/watchdog/s3c2410_wdt.c
+@@ -59,6 +59,61 @@
+ #define EXYNOS5_RST_STAT_REG_OFFSET		0x0404
+ #define EXYNOS5_WDT_DISABLE_REG_OFFSET		0x0408
+ #define EXYNOS5_WDT_MASK_RESET_REG_OFFSET	0x040c
++
++/*
++ * Out-of-tree bring-up helper for the Meizu Pro 5 (TD-17): arm the watchdog
++ * from setup_arch(), before anything this board is known to hang on. The
++ * proper driver probes as a device_initcall — after the points where this
++ * board dies — so with only the driver, a hang stays invisible. With the
++ * timer armed here, every later hang becomes a reset loop whose ramoops log
++ * survives (if the reset is warm — part of the experiment) and whose U-Boot
++ * window can be caught to restore Android. The driver probe re-runs the
++ * same arming afterwards, and /init feeds the watchdog from there on.
++ *
++ * Register math mirrors this driver with the exynos7 variant data:
++ * pclk_wdt = 66 MHz, divider 128, prescaler 236, WTCNT 65270 (30 s);
++ * PERIS ENABLE_PCLK_PERIS bit 6 turns the bus clock on first; PMU
++ * AUTOMATIC_WDT_RESET_DISABLE (0x0408) and MASK_WDT_RESET_REQUEST (0x040c),
++ * both bit 23, are cleared so that the reset is allowed.
++ */
++void __init pro5_early_watchdog_arm(void)
++{
++	void __iomem *peris, *pmu, *wdt;
++	u32 v;
++
++	peris = early_ioremap(0x10040000, 0x1000);
++	pmu = early_ioremap(0x105c0000, 0x1000);
++	wdt = early_ioremap(0x101d0000, 0x100);
++	if (!peris || !pmu || !wdt) {
++		pr_warn("pro5: early watchdog arming failed to map registers\n");
++		goto out;
++	}
++
++	/* pclk_wdt gate on: PERIS ENABLE_PCLK_PERIS (0x0900) bit 6 */
++	v = readl(peris + 0x0900);
++	writel(v | BIT(6), peris + 0x0900);
++	v = readl(peris + 0x0900);
++	if (!(v & BIT(6)))
++		pr_warn("pro5: pclk_wdt gate did not read back as enabled\n");
++
++	/* allow WDT resets: PMU AUTOMATIC_WDT_RESET_DISABLE and
++	 * MASK_WDT_RESET_REQUEST, both bit 23 for the exynos7 variant */
++	writel(readl(pmu + 0x0408) & ~BIT(23), pmu + 0x0408);
++	writel(readl(pmu + 0x040c) & ~BIT(23), pmu + 0x040c);
++
++	writel(65270, wdt + S3C2410_WTDAT);
++	writel(65270, wdt + S3C2410_WTCNT);
++	writel(S3C2410_WTCON_PRESCALE(236) | S3C2410_WTCON_DIV128 |
++	       S3C2410_WTCON_RSTEN | S3C2410_WTCON_ENABLE, wdt + S3C2410_WTCON);
++	pr_info("pro5: watchdog armed early, 30 s\n");
++out:
++	if (wdt)
++		early_iounmap(wdt, 0x100);
++	if (pmu)
++		early_iounmap(pmu, 0x1000);
++	if (peris)
++		early_iounmap(peris, 0x1000);
++}
+ #define EXYNOS850_CLUSTER0_NONCPU_OUT		0x1220
+ #define EXYNOS850_CLUSTER0_NONCPU_INT_EN	0x1244
+ #define EXYNOS850_CLUSTER1_NONCPU_OUT		0x1620

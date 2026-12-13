@@ -1,5 +1,5 @@
 diff --git a/drivers/clk/samsung/clk-exynos7.c b/drivers/clk/samsung/clk-exynos7.c
-index fe0fa5bdb..21dbf9dc2 100644
+index fe0fa5bdb..e8dd41aee 100644
 --- a/drivers/clk/samsung/clk-exynos7.c
 +++ b/drivers/clk/samsung/clk-exynos7.c
 @@ -334,10 +334,18 @@ static const struct samsung_div_clock top0_div_clks[] __initconst = {
@@ -23,3 +23,26 @@ index fe0fa5bdb..21dbf9dc2 100644
  
  	GATE(CLK_SCLK_SPDIF, "sclk_spdif", "dout_sclk_spdif",
  		ENABLE_SCLK_TOP0_PERIC0, 4, CLK_SET_RATE_PARENT, 0),
+@@ -840,6 +848,8 @@ static const struct samsung_mux_clock peris_mux_clks[] __initconst = {
+ };
+ 
+ static const struct samsung_gate_clock peris_gate_clks[] __initconst = {
++	GATE(PCLK_MCT, "pclk_mct", "mout_aclk_peris_66_user",
++		ENABLE_PCLK_PERIS, 5, 0, 0),
+ 	GATE(PCLK_WDT, "pclk_wdt", "mout_aclk_peris_66_user",
+ 		ENABLE_PCLK_PERIS, 6, 0, 0),
+ 	GATE(PCLK_TMU, "pclk_tmu_apbif", "mout_aclk_peris_66_user",
+diff --git a/include/dt-bindings/clock/exynos7-clk.h b/include/dt-bindings/clock/exynos7-clk.h
+index fce33c705..e4ddd99a6 100644
+--- a/include/dt-bindings/clock/exynos7-clk.h
++++ b/include/dt-bindings/clock/exynos7-clk.h
+@@ -125,7 +125,8 @@
+ #define PCLK_WDT			3
+ #define PCLK_TMU			4
+ #define SCLK_TMU			5
+-#define PERIS_NR_CLK			6
++#define PCLK_MCT			6
++#define PERIS_NR_CLK			7
+ 
+ /* FSYS0 */
+ #define ACLK_MMC2			1

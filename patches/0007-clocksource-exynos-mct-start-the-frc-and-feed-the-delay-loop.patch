@@ -1,0 +1,109 @@
+diff --git a/arch/arm64/lib/delay.c b/arch/arm64/lib/delay.c
+index e278e060e..38f301ffa 100644
+--- a/arch/arm64/lib/delay.c
++++ b/arch/arm64/lib/delay.c
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/delay.h>
+ #include <linux/init.h>
++#include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/timex.h>
+@@ -32,9 +33,25 @@ static inline unsigned long xloops_to_cycles(unsigned long xloops)
+  * Note that userspace cannot change the offset behind our back either,
+  * as the vcpu mutex is held as long as KVM_RUN is in progress.
+  */
++/*
++ * Meizu Pro 5 (Exynos 7420): the bootloader never enables the ARM generic
++ * counter on this board, so CNTVCT_EL0 does not move and the loop below would
++ * never terminate. The MCT free running counter is started early instead and
++ * used when it is available; it runs at the same 24 MHz, which is what
++ * loops_per_jiffy was derived from, so the cycle arithmetic is unchanged.
++ */
++extern void __iomem *pro5_mct_frc_base(void);
++
++#define PRO5_MCT_G_CNT_L	0x100
++
+ static cycles_t notrace __delay_cycles(void)
+ {
++	void __iomem *frc = pro5_mct_frc_base();
++
+ 	guard(preempt_notrace)();
++	if (frc)
++		return readl_relaxed(frc + PRO5_MCT_G_CNT_L);
++
+ 	return __arch_counter_get_cntvct_stable();
+ }
+ 
+diff --git a/drivers/clocksource/exynos_mct.c b/drivers/clocksource/exynos_mct.c
+index da09f467a..1c2d255a9 100644
+--- a/drivers/clocksource/exynos_mct.c
++++ b/drivers/clocksource/exynos_mct.c
+@@ -154,6 +154,66 @@ static void exynos4_mct_write(unsigned int value, unsigned long offset)
+ }
+ 
+ /* Clocksource handling */
++/*
++ * Meizu Pro 5 bring-up. Nothing on this board starts the MCT free running
++ * counter, and the ARM generic counter is dead here (CNTFRQ_EL0 reads 0 and
++ * CNTVCT_EL0 does not move), so arch/arm64's udelay() spins forever on a
++ * constant. Start the FRC as early as possible and hand its base address to
++ * the delay loop, which then has a real 24 MHz tick to count.
++ */
++static void __iomem *pro5_frc_base;
++
++void __iomem *pro5_mct_frc_base(void)
++{
++	return pro5_frc_base;
++}
++
++static void pro5_mct_write(u32 value, unsigned long off,
++			   unsigned long stat, u32 mask)
++{
++	int i;
++
++	writel_relaxed(value, pro5_frc_base + off);
++	for (i = 0; i < 100000; i++)
++		if (readl_relaxed(pro5_frc_base + stat) & mask) {
++			writel_relaxed(mask, pro5_frc_base + stat);
++			return;
++		}
++	pr_info("PRO5DBG: mct write 0x%lx did not complete\n", off);
++}
++
++static int __init pro5_mct_frc_start_early(void)
++{
++	u32 tcon, lo, hi, lo2, hi2;
++	int i;
++
++	pro5_frc_base = ioremap(0x101c0000, 0x800);
++	if (!pro5_frc_base) {
++		pr_info("PRO5DBG: mct ioremap failed\n");
++		return 0;
++	}
++
++	tcon = readl_relaxed(pro5_frc_base + EXYNOS4_MCT_G_TCON);
++	pr_info("PRO5DBG: mct tcon before=%08x\n", tcon);
++	if (!(tcon & MCT_G_TCON_START))
++		pro5_mct_write(tcon | MCT_G_TCON_START, EXYNOS4_MCT_G_TCON,
++			       EXYNOS4_MCT_G_WSTAT, 1 << 16);
++	tcon = readl_relaxed(pro5_frc_base + EXYNOS4_MCT_G_TCON);
++	pr_info("PRO5DBG: mct tcon after=%08x\n", tcon);
++
++	lo = readl_relaxed(pro5_frc_base + EXYNOS4_MCT_G_CNT_L);
++	hi = readl_relaxed(pro5_frc_base + EXYNOS4_MCT_G_CNT_U);
++	for (i = 0; i < 20000; i++)
++		cpu_relax();
++	lo2 = readl_relaxed(pro5_frc_base + EXYNOS4_MCT_G_CNT_L);
++	hi2 = readl_relaxed(pro5_frc_base + EXYNOS4_MCT_G_CNT_U);
++	pr_info("PRO5DBG: mct frc early=%08x%08x then=%08x%08x\n",
++		hi, lo, hi2, lo2);
++
++	return 0;
++}
++early_initcall(pro5_mct_frc_start_early);
++
+ static void exynos4_mct_frc_start(void)
+ {
+ 	u32 reg;
