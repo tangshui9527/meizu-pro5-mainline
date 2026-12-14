@@ -134,3 +134,19 @@ catching the domain gate in the host driver.
 - wpa sched_scan (PNO) fails on some boots ("Failed to initiate sched
   scan"); regular scans always work. ap_scan=2 or ignoring the warning
   both fine — tracked as tech-debt.
+
+## Factory MAC and the fixed IP (2026-12-14, late night)
+
+The original factory WiFi MAC `38:BC:1A:EA:BC:03` is bound to a static DHCP
+lease on the router: association with that MAC yields the fixed IP
+`192.168.31.5` (a spoofed/random MAC only gets a dynamic lease, e.g.
+`.229`). r49 therefore sets the factory MAC in init supervisor #1, right
+after wlan0 appears from the PCIe bind and BEFORE wpa_supplicant starts.
+
+Important: the MAC must be set on a fresh bind. A live
+`ifconfig wlan0 hw ether` on an already-associated firmware produced a
+broken unicast RX state: tcpdump showed echo replies arriving with correct
+ethernet dst, yet they were silently dropped before ip_rcv (PACKET_OTHERHOST
+drop at ip_rcv_core, before the InReceives counter — ICMP/Ip counters did
+not move). Broadcast still worked, so DHCP could even succeed while unicast
+ stayed dead. Do not hot-swap the MAC on an associated firmware.

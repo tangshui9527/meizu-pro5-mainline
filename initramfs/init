@@ -360,6 +360,15 @@ if [ "$RESCUE" = 0 ] && [ -f "$ROOT/etc/wpa_supplicant.conf" ]; then
 			exit 0
 		fi
 		log "wifi: wlan0 appeared after ${i}s"
+		# Factory MAC => the router hands out its static lease (fixed IP).
+		# Must run here: on a fresh bind, before wpa_supplicant ever
+		# brings the interface up. Changing the MAC on an already
+		# associated firmware leaves unicast RX in a broken state.
+		if ifconfig wlan0 hw ether 38:BC:1A:EA:BC:03 2>/dev/null; then
+			log "wifi: factory MAC 38:BC:1A:EA:BC:03 set"
+		else
+			log "wifi: factory MAC set FAILED"
+		fi
 		while :; do
 			if ! pidof wpa_supplicant >/dev/null 2>&1; then
 				chroot "$ROOT" /usr/sbin/wpa_supplicant -B -i wlan0 \
