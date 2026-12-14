@@ -71,3 +71,49 @@ The current Pro 5 DTS and defconfig contained an earlier, incorrect SDIO assumpt
 - The Exynos7420 PCIe path uses FSYS1 clocks also involved in UFS operation on a closely related board. After PCIe is enabled, verify `/dev/sda` and the root filesystem stay healthy; never test by unbinding the controller while the root filesystem is on UFS.
 - Do not repeat an identical failed hardware experiment. Preserve its logs and identify the earliest failed layer first.
 - Every partition write requires fresh user confirmation.
+
+## Status 2026-12-14: association reached, one blocker left (idle link drop)
+
+### What works (r44-r47, source ids 9844e92/9ab6258/d3ed1d4/308ca7a)
+
+- Boot storm handling: the firmware asserts the level INTx pin with no
+  mailbox flag while booting. With `maxcpus=1` the kernel's spurious
+  counter disables IRQ 41 after 100k events and that is currently the
+  most stable configuration (r44 bisect: pre-arming the mailbox mask
+  before `request_threaded_irq` does not stop the flag-less asserts).
+- Poll work (r45+): `brcmf_pcie_poll_work` (delayed work, 50 ms) calls
+  `brcmf_pcie_handle_d2h_doorbell` — read mailboxint, write it back to
+  clear flags, run FN0 mailbox handling and drain the D2H rings. Without
+  it the D2H path dies when the boot-storm handler backlog drains
+  (~100k queued threaded-handler instances = a few minutes of grace).
+- Association to `YYDS` (5 GHz, WPA2) and DHCP leases succeed
+  repeatedly: 192.168.31.72/.186/.178/.18 across boots. IPv6 SLAAC even
+  picks up a global address from the router's RA.
+- Firmware console works; preinit dcmds complete (fw 7.45.71.r8).
+
+### The "ping fails" red herring
+
+Ping loss was NOT a WiFi RX problem: the DHCP script lived in the
+initramfs `/tmp` and vanished on reboot, so the lease was never applied;
+the kernel then used the usb0 address `172.16.44.1` as source IP and the
+gateway silently dropped the replies. L2/tcpdump capture during a live
+association showed unicast ARP replies and other clients' traffic
+arriving fine. Fix: keep the DHCP script on /data
+(`/data/ubuntu-root/root/dhcp.sh`) and call
+`udhcpc -i wlan0 -n -q -s /data/ubuntu-root/root/dhcp.sh` from the
+initramfs shell.
+
+### Remaining blocker: idle link drop
+
+After a few minutes of inactivity the PCIe link itself goes down:
+ELBI+0x74 LINK_STATUS drops from `0x3b76211` (LINK_UP bit4 set) to
+`0x8000` (bit4 clear), APP_LTSSM (ELBI+0x2c) reads 0 (reset state), and
+every ioctl then fails. Runtime PM is not the cause (platform device
+`unsupported`, both PCI devices `active`). Keeping the chip busy keeps
+the link up indefinitely: 60 scans at 2 s intervals → 56 succeeded, only
+the first 4 (backlog window) failed; association/DHCP stayed alive.
+Suspected cause: the DHD firmware powers down its PCIe core when idle
+(the DS-enter refusal added in r47 does not prevent it), or an Exynos
+PMU domain gate. Candidate fixes: userspace keep-alive (bgscan / periodic
+scan), locating the firmware iovar that gates PCIe-core idle power, or
+catching the domain gate in the host driver.

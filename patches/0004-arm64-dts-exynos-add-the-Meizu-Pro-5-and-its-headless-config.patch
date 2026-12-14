@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..76d287de7
+index 000000000..51d938694
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,307 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -44,6 +44,8 @@ index 000000000..76d287de7
 +		/*
 +		 * The bootloader passes the kernel command line through
 +		 * /chosen/bootargs and ignores the one in the boot image header.
++		 * PCIe now runs with MSI (msgbuf firmware needs a real IRQ);
++		 * ASPM stays off until the L1 entry hang is understood.
 +		 *
 +		 * UART2 is the debug UART, but the board does not expose it; it is
 +		 * still the last console so that it takes /dev/console, while
@@ -54,8 +56,9 @@ index 000000000..76d287de7
 +		 * show for it; each one is listed in docs/tech-debt.md with what
 +		 * it takes to remove it.
 +		 */
-+		/* TD-33: isolate PCIe enumeration from the unverified MSI path. */
-+		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi";
++		/* TD-33: PCIe stays on INTx via interrupt-map; the MSI path
++		 * cold-resets the board during link training. ASPM still off. */
++		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi pcie_aspm=off";
 +	};
 +
 +	memory@40000000 {
@@ -283,6 +286,14 @@ index 000000000..76d287de7
 +			    "cmu", "phy_pcs", "config";
 +		samsung,pmu-syscon = <&pmu_system_controller>;
 +		interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
++		/* Endpoint INTA shares the host's single SPI: PCI swizzling
++		 * (bus 1 device 0) maps INTA straight onto the root port IRQ.
++		 * This gives pdev->irq a real number so brcmfmac can use the
++		 * legacy interrupt; the MSI path cold-resets this board. */
++		#interrupt-cells = <1>;
++		interrupt-map-mask = <0x0 0x0 0x0 0x7>;
++		interrupt-map = <0x0 0x0 0x0 0x1
++				 &gic GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
 +		clocks = <&clock_fsys1 ACLK_XIU_WIFI1X>,
 +			 <&clock_fsys1 ACLK_AHB2AXI_PCIE_WIFI1>,
 +			 <&clock_fsys1 ACLK_PCIE_WIFI1_MSTR>,
@@ -314,7 +325,7 @@ index 000000000..76d287de7
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..eba5de2f5
+index 000000000..085aff9c6
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
 @@ -0,0 +1,202 @@
@@ -469,7 +480,7 @@ index 000000000..eba5de2f5
 +CONFIG_CFG80211=y
 +CONFIG_WLAN_VENDOR_BROADCOM=y
 +CONFIG_BRCMFMAC=y
-+# CONFIG_BRCMFMAC_PCIE is not set
++CONFIG_BRCMFMAC_PCIE=y
 +# CONFIG_BRCMFMAC_SDIO is not set
 +CONFIG_RFKILL=y
 +

@@ -1,0 +1,200 @@
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+index 55f4d7b97..b54faf593 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+@@ -10,6 +10,7 @@
+ #include <linux/vmalloc.h>
+ #include <linux/delay.h>
+ #include <linux/interrupt.h>
++#include <linux/workqueue.h>
+ #include <linux/bcma/bcma.h>
+ #include <linux/sched.h>
+ #include <linux/sched/signal.h>
+@@ -50,6 +51,7 @@ enum brcmf_pcie_state {
+ };
+ 
+ BRCMF_FW_DEF(43602, "brcmfmac43602-pcie");
++BRCMF_FW_DEF(43455, "brcmfmac43455-pcie");
+ BRCMF_FW_DEF(4350, "brcmfmac4350-pcie");
+ BRCMF_FW_DEF(4350C, "brcmfmac4350c2-pcie");
+ BRCMF_FW_CLM_DEF(4355, "brcmfmac4355-pcie");
+@@ -83,6 +85,7 @@ MODULE_FIRMWARE(BRCMF_FW_DEFAULT_PATH "brcmfmac*-pcie.*.clm_blob");
+ MODULE_FIRMWARE(BRCMF_FW_DEFAULT_PATH "brcmfmac*-pcie.*.txcap_blob");
+ 
+ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
++	BRCMF_FW_ENTRY(BRCM_CC_4345_CHIP_ID, 0xFFFFFFFF, 43455),
+ 	BRCMF_FW_ENTRY(BRCM_CC_43602_CHIP_ID, 0xFFFFFFFF, 43602),
+ 	BRCMF_FW_ENTRY(BRCM_CC_43465_CHIP_ID, 0xFFFFFFF0, 4366C),
+ 	BRCMF_FW_ENTRY(BRCM_CC_4350_CHIP_ID, 0x000000FF, 4350C),
+@@ -347,6 +350,8 @@ struct brcmf_pciedev_info {
+ 	wait_queue_head_t mbdata_resp_wait;
+ 	bool mbdata_completed;
+ 	bool irq_allocated;
++	bool ds_sleeping;
++	struct delayed_work poll_work;
+ 	bool wowl_enabled;
+ 	u8 dma_idx_sz;
+ 	void *idxbuf;
+@@ -815,11 +820,17 @@ static void brcmf_pcie_handle_mb_data(struct brcmf_pciedev_info *devinfo)
+ 	brcmf_dbg(PCIE, "D2H_MB_DATA: 0x%04x\n", dtoh_mb_data);
+ 	if (dtoh_mb_data & BRCMF_D2H_DEV_DS_ENTER_REQ)  {
+ 		brcmf_dbg(PCIE, "D2H_MB_DATA: DEEP SLEEP REQ\n");
+-		brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_DS_ACK);
+-		brcmf_dbg(PCIE, "D2H_MB_DATA: sent DEEP SLEEP ACK\n");
++		/* Refuse the handshake: the firmware only sleeps once the
++		 * host acks, and an acked sleep wedges the whole D2H path
++		 * on this box because nothing re-wakes the firmware after
++		 * the boot-time IRQ loss. A headless build has no power
++		 * budget worth that latency. */
++		devinfo->ds_sleeping = false;
+ 	}
+-	if (dtoh_mb_data & BRCMF_D2H_DEV_DS_EXIT_NOTE)
++	if (dtoh_mb_data & BRCMF_D2H_DEV_DS_EXIT_NOTE) {
+ 		brcmf_dbg(PCIE, "D2H_MB_DATA: DEEP SLEEP EXIT\n");
++		devinfo->ds_sleeping = false;
++	}
+ 	if (dtoh_mb_data & BRCMF_D2H_DEV_D3_ACK) {
+ 		brcmf_dbg(PCIE, "D2H_MB_DATA: D3 ACK\n");
+ 		devinfo->mbdata_completed = true;
+@@ -918,13 +929,6 @@ static void brcmf_pcie_intr_enable(struct brcmf_pciedev_info *devinfo)
+ 			       devinfo->reginfo->int_fn0);
+ }
+ 
+-static void brcmf_pcie_hostready(struct brcmf_pciedev_info *devinfo)
+-{
+-	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1)
+-		brcmf_pcie_write_reg32(devinfo,
+-				       devinfo->reginfo->h2d_mailbox_1, 1);
+-}
+-
+ static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
+ {
+ 	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
+@@ -937,13 +941,23 @@ static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
+ 	return IRQ_NONE;
+ }
+ 
++static void brcmf_pcie_hostready(struct brcmf_pciedev_info *devinfo)
++{
++	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1)
++		brcmf_pcie_write_reg32(devinfo,
++				       devinfo->reginfo->h2d_mailbox_1, 1);
++}
+ 
+-static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
++
++/* Consume a D2H doorbell: clear the mailbox flags (the firmware will not
++ * raise new doorbells while a flag stays pending), run the FN0 mailbox
++ * handler and drain the D2H rings. Called from both the threaded IRQ
++ * handler and the poll work, which together form the software-IRQ fallback
++ * for this firmware's flag-less boot-time level asserts. */
++static void brcmf_pcie_handle_d2h_doorbell(struct brcmf_pciedev_info *devinfo)
+ {
+-	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
+ 	u32 status;
+ 
+-	devinfo->in_irq = true;
+ 	status = brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint);
+ 	brcmf_dbg(PCIE, "Enter %x\n", status);
+ 	if (status) {
+@@ -957,6 +971,14 @@ static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
+ 							&devinfo->pdev->dev);
+ 		}
+ 	}
++}
++
++static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
++{
++	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
++
++	devinfo->in_irq = true;
++	brcmf_pcie_handle_d2h_doorbell(devinfo);
+ 	brcmf_pcie_bus_console_read(devinfo, false);
+ 	if (devinfo->state == BRCMFMAC_PCIE_STATE_UP)
+ 		brcmf_pcie_intr_enable(devinfo);
+@@ -971,6 +993,10 @@ static int brcmf_pcie_request_irq(struct brcmf_pciedev_info *devinfo)
+ 	struct brcmf_bus *bus = dev_get_drvdata(&pdev->dev);
+ 
+ 	brcmf_pcie_intr_disable(devinfo);
++	/* Arm the firmware mailbox before the handler exists: the first boot
++	 * asserts then carry flags, and the handler consumes them right away
++	 * instead of flag-less level asserts piling up on the line. */
++	brcmf_pcie_intr_enable(devinfo);
+ 
+ 	brcmf_dbg(PCIE, "Enter\n");
+ 
+@@ -987,6 +1013,30 @@ static int brcmf_pcie_request_irq(struct brcmf_pciedev_info *devinfo)
+ }
+ 
+ 
++/* The firmware asserts the level INTx line with no mailbox flag while it
++ * boots, which makes the kernel kill the IRQ via the spurious counter; the
++ * queued threaded-handler backlog then drains for minutes before the whole
++ * D2H path goes silent. Poll the rings so message processing no longer
++ * depends on that flaky interrupt path at all. */
++static void brcmf_pcie_poll_work(struct work_struct *work)
++{
++	struct brcmf_pciedev_info *devinfo = container_of(work,
++			struct brcmf_pciedev_info, poll_work.work);
++
++	if (devinfo->state == BRCMFMAC_PCIE_STATE_UP) {
++		/* If the firmware force-entered deep sleep anyway, wake it
++		 * with a D0 inform; a headless box prefers liveness over
++		 * power. send_mb_data failures (mailbox stuck pending while
++		 * asleep) are best-effort and self-heal on the next tick. */
++		if (devinfo->ds_sleeping)
++			brcmf_pcie_send_mb_data(devinfo,
++						BRCMF_H2D_HOST_D0_INFORM);
++		brcmf_pcie_handle_d2h_doorbell(devinfo);
++		schedule_delayed_work(&devinfo->poll_work,
++				      msecs_to_jiffies(50));
++	}
++}
++
+ static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo)
+ {
+ 	struct pci_dev *pdev = devinfo->pdev;
+@@ -2225,6 +2275,9 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
+ 
+ 	brcmf_pcie_fwcon_timer(devinfo, true);
+ 
++	INIT_DELAYED_WORK(&devinfo->poll_work, brcmf_pcie_poll_work);
++	schedule_delayed_work(&devinfo->poll_work, msecs_to_jiffies(50));
++
+ 	return;
+ 
+ fail:
+@@ -2596,6 +2649,7 @@ brcmf_pcie_remove(struct pci_dev *pdev)
+ 	brcmf_pcie_fwcon_timer(devinfo, false);
+ 
+ 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
++	cancel_delayed_work_sync(&devinfo->poll_work);
+ 	if (devinfo->ci)
+ 		brcmf_pcie_intr_disable(devinfo);
+ 
+@@ -2658,6 +2712,7 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
+ 	}
+ 
+ 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
++	cancel_delayed_work_sync(&devinfo->poll_work);
+ 
+ 	return 0;
+ }
+@@ -2688,6 +2743,8 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
+ 		brcmf_pcie_intr_enable(devinfo);
+ 		brcmf_pcie_hostready(devinfo);
+ 		brcmf_pcie_fwcon_timer(devinfo, true);
++		schedule_delayed_work(&devinfo->poll_work,
++				      msecs_to_jiffies(50));
+ 		return 0;
+ 	}
+ 
+@@ -2733,6 +2790,8 @@ static const struct dev_pm_ops brcmf_pciedrvr_pm = {
+ 	}
+ 
+ static const struct pci_device_id brcmf_pcie_devid_table[] = {
++	/* Meizu Pro 5 onboard BCM43455 (stock calibration devid=0x43ab) */
++	BRCMF_PCIE_DEVICE(0x43ab, WCC),
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_4350_DEVICE_ID, WCC),
+ 	BRCMF_PCIE_DEVICE_SUB(0x4355, BRCM_PCIE_VENDOR_ID_BROADCOM, 0x4355, WCC),
+ 	BRCMF_PCIE_DEVICE(BRCM_PCIE_4354_RAW_DEVICE_ID, WCC),

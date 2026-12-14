@@ -61,6 +61,8 @@ emit 0010-ufs-core-skip-host-suspend-during-system-restart.patch \
 	drivers/ufs/core/ufshcd.c
 emit 0011-power-reset-log-reboot-mode-selection-and-readback.patch \
 	drivers/power/reset/reboot-mode.c drivers/power/reset/syscon-reboot-mode.c
+emit 0012-wifi-brcmfmac-add-the-pro5-43455-pcie-endpoint.patch \
+	drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
 
 BASE=$(cd "$TREE" && git rev-parse HEAD)
 COVERED=$(for f in "$OUT"/0*.patch; do grep '^diff --git ' "$f"; done |
