@@ -334,6 +334,72 @@ else
 	fi
 fi
 
+# WiFi bring-up, normal mode only. Everything here is best-effort and only
+# talks through the kernel log: a missing driver, firmware or AP must never
+# stop the boot or the USB recovery channels above.
+#
+# Three supervisors:
+#   1. PCIe bind + wpa_supplicant   (association)
+#   2. periodic scan keep-alive     (TD-wifi-idle: the BCM43455 firmware
+#      drops its PCIe link after a few idle minutes; a scan every 5 s keeps
+#      it up until the root cause is found)
+#   3. udhcpc                       (one IPv4 lease, retried forever)
+if [ "$RESCUE" = 0 ] && [ -f "$ROOT/etc/wpa_supplicant.conf" ]; then
+	log "wifi: boot bring-up armed (conf $ROOT/etc/wpa_supplicant.conf)"
+	(
+		echo exynos7420-pcie > /sys/bus/platform/devices/157b0000.pcie/driver_override 2>/dev/null
+		echo 157b0000.pcie > /sys/bus/platform/drivers/exynos7420-pcie/bind 2>/dev/null
+		log "wifi: PCIe host bind requested"
+		i=0
+		while [ ! -d /sys/class/net/wlan0 ] && [ "$i" -lt 30 ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ ! -d /sys/class/net/wlan0 ]; then
+			log "wifi: no wlan0 after ${i}s, WiFi stays down"
+			exit 0
+		fi
+		log "wifi: wlan0 appeared after ${i}s"
+		while :; do
+			if ! pidof wpa_supplicant >/dev/null 2>&1; then
+				chroot "$ROOT" /usr/sbin/wpa_supplicant -B -i wlan0 \
+					-c /etc/wpa_supplicant.conf >/dev/null 2>&1
+				log "wifi: wpa_supplicant started"
+			fi
+			sleep 10
+		done
+	) &
+	(
+		i=0
+		while [ ! -d /sys/class/net/wlan0 ] && [ "$i" -lt 40 ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+		while :; do
+			chroot "$ROOT" /usr/sbin/iw dev wlan0 scan >/dev/null 2>&1
+			sleep 5
+		done
+	) &
+	(
+		i=0
+		while [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" != "1" ] && [ "$i" -lt 90 ]; do
+			sleep 2
+			i=$((i + 1))
+		done
+		while :; do
+			if ifconfig wlan0 2>/dev/null | grep -q 'inet addr:'; then
+				log "wifi: wlan0 has an IPv4 address"
+				break
+			fi
+			if udhcpc -i wlan0 -n -q -t 4 -s "$ROOT/root/dhcp.sh" >/dev/null 2>&1; then
+				continue
+			fi
+			log "wifi: udhcpc retry in 15s"
+			sleep 15
+		done
+	) &
+fi
+
 # Rescue helpers, available in both modes.
 if [ -d "$ROOT/usr/bin" ]; then
 	true
