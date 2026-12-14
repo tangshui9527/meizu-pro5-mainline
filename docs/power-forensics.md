@@ -86,3 +86,19 @@ cat /var/lib/pro5-power/events.log                                         # USB
 ## 8. 一句话
 
 这套东西不是为了"修好"什么，而是为了**把猜测换成数据**：下次它再消失，`outages.log` 会直接告诉你"断了多久、当时插没插 USB、负载多少"。有了这个，才知道该去查焊点还是查内核。
+---
+
+## 9. 观测结果与撤销（2026-12-15 01:39）
+
+**结论：这套东西跑了一整轮，什么都没抓到 —— 而这本身就是结论。**
+
+- 部署区间：2026-12-14 23:16:56 → 2026-12-15 01:39:11，共 2 小时 42 分
+- 心跳样本：828 条，全程 `wlan:up`、`udc:not attached`、`mem` 稳定在 2414–2421 MB、load 基本为 0
+- `outages.log`：**只有一条 `FIRST-RUN`，没有任何 `POWER-GAP` / `FAST-RESET`**
+- `events.log`：**根本不存在** —— 说明这 2 小时 42 分里 USB 一次都没插拔过
+
+也就是说：**这台机器在完全脱离 USB、只靠 DC 供电的情况下，连续稳定运行了 2 小时 42 分，一次掉电都没有。** 这与 D11 的勘误一致 —— 之前"靠 USB 供电"的判断确实是错的，DC 那一路是好的。
+
+用户判断机器已经稳定，决定撤销监控。设备侧已彻底清理：两个 unit 停用并删除、`/usr/local/sbin` 下四个脚本删除、`/var/lib/pro5-power` 删除、临时测试目录 `/root/pw-test` 删除。`systemctl is-system-running` 仍为 `running`，无残留。
+
+原始数据留档在 `logs/power-forensics-2026-12-15/`（`outages.log` + `heartbeat.log`），仓库里的 `tools/power-watch/` 保留全部源码，将来需要时照第 2 节重新部署即可，几分钟的事。
