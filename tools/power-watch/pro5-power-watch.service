@@ -1,0 +1,15 @@
+[Unit]
+Description=pro5 power forensics heartbeat (10s, fsynced)
+After=local-fs.target
+Wants=local-fs.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/sbin/pro5-power-audit
+ExecStart=/usr/local/sbin/pro5-power-watch
+Restart=always
+RestartSec=2
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

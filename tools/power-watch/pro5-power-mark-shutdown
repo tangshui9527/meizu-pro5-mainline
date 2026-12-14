@@ -1,0 +1,7 @@
+#!/bin/sh
+# 关机钩子：写下"这一轮是正常关的"标记，并强制刷盘。
+# 下次启动由 pro5-power-audit 读取，读完后删除。
+DIR=${PRO5_POWER_DIR:-/var/lib/pro5-power}
+mkdir -p "$DIR"
+printf '%s|clean-shutdown|up:%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$(cut -d' ' -f1 /proc/uptime)" > "$DIR/clean-shutdown"
+sync

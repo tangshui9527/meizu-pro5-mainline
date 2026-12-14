@@ -1,0 +1,73 @@
+#!/bin/sh
+# pro5-power-audit —— 启动时做一次"死因审计"
+#
+# 在心跳守护进程之前运行（ExecStartPre），做的事：
+#   1. 读上一轮最后一条心跳（已刷盘，所以硬断电也留得住）
+#   2. 用 `now - uptime` 算出本次内核真正启动的墙钟时刻
+#   3. 两者相减 = 断电/停机时长
+#   4. 结合 clean-shutdown 标记，判断上一轮是"正常关机"、"断电"还是"快速复位"
+#
+# 判据：
+#   标记存在                     -> GRACEFUL   正常关机流程走到了最后
+#   无标记 且 gap >= 60s         -> POWER-GAP  真的没电了（掉电/接触/电源关断）
+#   无标记 且 gap <  60s         -> FAST-RESET 复位级（看门狗/panic/瞬间掉压）
+#
+# 输出追加到 /var/lib/pro5-power/outages.log，一行一条，便于 grep 统计。
+
+DIR=${PRO5_POWER_DIR:-/var/lib/pro5-power}
+HB=$DIR/heartbeat.log
+OUT=$DIR/outages.log
+MARK=$DIR/clean-shutdown
+UDC=/sys/class/udc/15400000.usb/state
+
+mkdir -p "$DIR"
+
+now=$(date +%s)
+up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null | cut -d. -f1)
+[ -z "$up" ] && up=0
+boot_wall=$((now - up))
+bootid=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+stamp=$(date '+%Y-%m-%dT%H:%M:%S%z')
+
+pstore_n=$(ls -1 /sys/fs/pstore 2>/dev/null | wc -l | tr -d ' ')
+udc_now=$(cat "$UDC" 2>/dev/null || echo unknown)
+
+prev=$(tail -n 1 "$HB" 2>/dev/null)
+
+if [ -z "$prev" ]; then
+	printf '%s|FIRST-RUN|boot=%s|pstore=%s\n' "$stamp" "$bootid" "$pstore_n" >> "$OUT"
+else
+	prev_epoch=$(printf '%s' "$prev" | cut -d'|' -f1)
+	prev_boot=$(printf '%s' "$prev" | sed -n 's/.*boot:\([^|]*\).*/\1/p')
+	prev_up=$(printf '%s' "$prev" | sed -n 's/.*up:\([0-9.]*\).*/\1/p')
+	case "$prev_epoch" in ''|*[!0-9]*) prev_epoch=$boot_wall ;; esac
+	gap=$((boot_wall - prev_epoch))
+
+	if [ -f "$MARK" ]; then
+		kind=GRACEFUL
+	elif [ "$gap" -lt 0 ]; then
+		kind=SUSPECT-CLOCK
+		gap=0
+	elif [ "$gap" -ge 60 ]; then
+		kind=POWER-GAP
+	else
+		kind=FAST-RESET
+	fi
+
+	# 同一个 boot_id 出现两次，说明是心跳守护进程自己重启（Restart=always），
+	# 不是系统重启。这种情况不该污染 outages.log，直接跳过。
+	if [ "$prev_boot" = "$bootid" ]; then
+		rm -f "$MARK"
+		exit 0
+	fi
+
+	{
+		printf '%s|%s|gap=%ss|last_hb=%s|last_up=%s|last_boot=%s|boot=%s|udc_now=%s|pstore=%s\n' \
+			"$stamp" "$kind" "$gap" "$(date -d "@$prev_epoch" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || echo "$prev_epoch")" \
+			"$prev_up" "$prev_boot" "$bootid" "$udc_now" "$pstore_n"
+		# 附上断电前最后三行心跳，作为现场快照
+		tail -n 3 "$HB" 2>/dev/null | sed 's/^/    ctx /'
+	} >> "$OUT"
+fi
+
+rm -f "$MARK"

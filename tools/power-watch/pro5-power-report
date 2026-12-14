@@ -1,0 +1,12 @@
+#!/bin/sh
+# 人眼可读的断电报告。
+DIR=${PRO5_POWER_DIR:-/var/lib/pro5-power}
+echo "===== 断电/复位统计 ====="
+awk -F'|' '{print $2}' "$DIR/outages.log" 2>/dev/null | sort | uniq -c | sort -rn
+echo
+echo "===== 每次事件 ====="
+cat "$DIR/outages.log" 2>/dev/null
+echo
+echo "===== 最近心跳（最后 5 条）====="
+tail -n 5 "$DIR/heartbeat.log" 2>/dev/null
+rm -rf "$DIR/hb.tmp" 2>/dev/null

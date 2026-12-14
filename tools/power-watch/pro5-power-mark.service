@@ -1,0 +1,15 @@
+[Unit]
+Description=pro5 power forensics shutdown marker
+DefaultDependencies=no
+After=local-fs.target
+Before=shutdown.target
+Requires=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/sbin/pro5-power-mark-shutdown
+
+[Install]
+WantedBy=multi-user.target

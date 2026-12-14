@@ -1,0 +1,66 @@
+#!/bin/sh
+# pro5-power-watch —— 断电取证心跳记录器
+#
+# 目的：这台机器没有 charger / MUIC / RTC / thermal 任何驱动，软件层看不到供电。
+# 唯一能做的就是"留遗言"：每 10 秒往磁盘写一行心跳并强制刷盘，硬断电后
+# 最后一行的时刻就是断电时刻（精度 ±10 s）。
+#
+# 落盘策略：每次写入后 sync -f，只刷这个文件所在的文件系统，不惊动全局。
+#
+# 输出：
+#   /var/lib/pro5-power/heartbeat.log  滚动心跳（保留最近 KEEP 行）
+#   /var/lib/pro5-power/events.log     UDC 插拔等离散事件（只追加）
+#
+# 为什么带 udc 状态：USB 控制器在 peripheral 模式下，state 从 "not attached"
+# 变成 "configured" 就说明 VBUS 来了。这是目前唯一能从软件看到"有没有插着 USB"
+# 的信号，正好用来判断断电时 USB 在不在。
+
+DIR=${PRO5_POWER_DIR:-/var/lib/pro5-power}
+HB=$DIR/heartbeat.log
+EV=$DIR/events.log
+UDC=/sys/class/udc/15400000.usb/state
+INTERVAL=10          # 心跳间隔（秒）
+KEEP=3000            # 心跳文件最大行数，超过就砍半
+
+mkdir -p "$DIR"
+
+emit() {
+	# emit <file> <line>：追加并立刻刷盘
+	printf '%s\n' "$2" >> "$1" || return 0
+	sync -f "$1" 2>/dev/null || sync
+}
+
+udc_state() { cat "$UDC" 2>/dev/null || echo unknown; }
+uptime_s() { cut -d' ' -f1 /proc/uptime 2>/dev/null; }
+mem_avail_mb() { awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null; }
+load1() { awk '{print $1"/"$2"/"$3}' /proc/loadavg 2>/dev/null; }
+wlan_state() { cat /sys/class/net/wlan0/operstate 2>/dev/null || echo absent; }
+irq41() { awk '$1=="41:"{print $2}' /proc/interrupts 2>/dev/null; }
+bootid() { cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+
+BOOT=$(bootid)
+LAST_UDC=$(udc_state)
+tick=0
+
+while :; do
+	cur=$(udc_state)
+
+	# 插拔事件：立刻记，不等心跳周期
+	if [ "$cur" != "$LAST_UDC" ]; then
+		emit "$EV" "$(date +%s)|$(date '+%Y-%m-%dT%H:%M:%S%z')|udc:$LAST_UDC->$cur|up:$(uptime_s)|wlan:$(wlan_state)"
+		LAST_UDC=$cur
+	fi
+
+	if [ "$tick" -eq 0 ]; then
+		line="$(date +%s)|$(date '+%Y-%m-%dT%H:%M:%S%z')|up:$(uptime_s)|la:$(load1)|mem:$(mem_avail_mb)MB|wlan:$(wlan_state)|udc:$cur|irq41:$(irq41)|boot:$BOOT"
+		emit "$HB" "$line"
+
+		n=$(wc -l < "$HB" 2>/dev/null || echo 0)
+		if [ "$n" -gt "$KEEP" ]; then
+			tail -n $((KEEP / 2)) "$HB" > "$HB.tmp" 2>/dev/null && mv "$HB.tmp" "$HB"
+		fi
+	fi
+
+	tick=$(( (tick + 1) % INTERVAL ))
+	sleep 1
+done
