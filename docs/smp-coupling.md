@@ -138,3 +138,36 @@ S1 最坏的表现是**内核在 init 之前挂死**（副核拉起时总线挂�
 ## 6. 一句话备忘
 
 开核不是"删掉 `maxcpus=1`"这么简单，它同时押上**定时器一致性**（无解，只能实测）、**温控**（当前为零）、**WiFi 中断风暴**（当前靠单核被动掐死）三样东西。先补刹车（TMU），再换引擎（SMP），最后才谈省油（nohz）——顺序错了，车会飞出去。
+
+---
+
+## 7. 刷机次数账本（2026-12-14 核查内核配置后新增）
+
+问题：修 WiFi 和开八核，各自要不要刷 boot.img？如果不用刷，就能放开手折腾。
+
+查 `out/host-build/config` 得到三个决定性事实：
+
+- `# CONFIG_MODULES is not set` —— **内核没有模块机制**，所有驱动都是编进去的。没有"换个 .ko"这种便宜路，任何内核侧改动都必须重编 + 刷 boot.img。
+- `# CONFIG_HOTPLUG_CPU is not set` —— **CPU 热插拔没编**。`maxcpus=1` 限制了启动时拉起几颗核，正常该用 `echo 1 > /sys/devices/system/cpu/cpuN/online` 补上，但没有 HOTPLUG_CPU 就没有这个文件。**所以开核至少要刷一次**，没有纯运行时的做法。
+- `# CONFIG_KEXEC is not set` —— **不能 kexec 引导新内核**。这意味着每试一个内核都要覆盖 sda26 里的 boot.img。
+- 另：`CONFIG_CMDLINE=""`、`CONFIG_CMDLINE_FROM_BOOTLOADER` 未设，观测到的长 cmdline（含 `maxcpus=1`）来自 boot.img 内建 DTB 的 `/chosen/bootargs` —— 改 cmdline 等于改镜像，也要刷。
+
+### 结论：一次刷机，换永久免刷
+
+**把三件事塞进同一次构建（r53）：**
+
+1. `CONFIG_HOTPLUG_CPU=y` —— 之后所有开核实验变成运行时操作：`echo 1 > /sys/devices/system/cpu/cpu1/online`。崩了就断电重启，`maxcpus=1` 自动把系统带回单核，**镜像不用动，实验零成本**。
+2. `CONFIG_KEXEC=y` —— 之后所有内核实验都可以"内存里试"，坏了断电回到闪存里的老内核，**boot.img 不用再刷**。这是单笔收益最高的一个开关。
+3. D1 的 cmdline 修正（`console=tty0` 等）反正要改镜像，顺手一起。
+
+刷完这一次，S0–S4 整个开核阶梯都变成"敲一行 echo"的成本；将来换内核也可以走 kexec。**这是唯一值得的一次刷机。**
+
+### WiFi 则大概率不用刷
+
+按修复位置分三类，只有第三类要刷：
+
+- `/lib/firmware/brcm/*`（固件与 NVRAM）在 rootfs `sda44` 上 —— 换文件即可，**不刷**。
+- `iw dev wlan0 set power_save off`、NetworkManager 配置、systemd 服务 —— 纯用户态，**不刷**。
+- 驱动源码补丁（IRQ 41 的 spurious 计数、INTx 标志、PCIe 电源管理）—— 编进内核，**要刷**。
+
+D9（空闲掉链）到底属于哪一类，现在还没定论，但**判定过程本身零成本**：读 dmesg、看 `power_save` 现状、关掉省电跑一晚观察。先诊断，再决定要不要动用"最后一次刷机额度"。
