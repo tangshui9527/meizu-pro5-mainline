@@ -168,3 +168,20 @@ re-touches the anchor so it self-advances. The anchor was seeded by hand
 
 Note: verify flashed images by size — the image grew from 15900672 (r49) to
 15904768 (r50) bytes and a stale-size read-back comparison fails by design.
+
+## Post-reboot verdict (2026-12-14, r49/r50 boot)
+
+First fully automatic boot succeeded: factory MAC set at fresh bind, fixed
+IP 192.168.31.5 from the router's static lease, clock anchor applied, link
+held for 3+ hours by the 5 s scan keepalive.
+
+End-to-end check with the console pings: internet 10/10 packets received
+(0% loss, -i 0.3), qq.com resolves and answers, DNS served by the lease
+(8.8.8.8, 223.5.5.5 via the dhcp.sh hook). BUT pinging the gateway itself
+showed 90% loss while transit through that same gateway was perfect —
+the Xiaomi router answers ICMP-to-itself only when its CPU feels like it.
+Most of tonight's "gateway 100% loss" episodes (including the ones with
+tcpdump-visible reply pairs next to frozen counters) align with the
+router's own ICMP-to-self rate behavior, not with a unicast RX defect on
+the phone side. Real remaining risk stays the idle PCIe drop, suppressed
+by the scan keepalive, root cause still open.
