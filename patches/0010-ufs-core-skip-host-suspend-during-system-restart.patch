@@ -1,0 +1,30 @@
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index 4339b33c0..67ba3cb07 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -20,6 +20,7 @@
+ #include <linux/delay.h>
+ #include <linux/hex.h>
+ #include <linux/interrupt.h>
++#include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/pm_opp.h>
+ #include <linux/regulator/consumer.h>
+@@ -10913,6 +10914,17 @@ static void ufshcd_wl_shutdown(struct scsi_device *sdev)
+ {
+ 	struct ufs_hba *hba = shost_priv(sdev->host);
+ 
++	/*
++	 * The block-device shutdown handlers have already synchronized the SCSI
++	 * caches. Leave the controller running for the imminent hardware reset:
++	 * on the Pro 5, suspending Exynos UFS here can cause a synchronous
++	 * external abort in exynos_ufs_setup_clocks(), preventing the reset.
++	 */
++	if (system_state == SYSTEM_RESTART) {
++		dev_info(hba->dev, "leaving UFS active for system restart\n");
++		return;
++	}
++
+ 	down(&hba->host_sem);
+ 	hba->shutting_down = true;
+ 	up(&hba->host_sem);

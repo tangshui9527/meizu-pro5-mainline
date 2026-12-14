@@ -1,8 +1,37 @@
 # Pro 5 Wi-Fi over PCIe
 
-Last updated: 2026-12-14. Last observed hardware state: r24 was running; no PCI bus or Wi-Fi interface had been observed.
+2026-12-14. The current boot-mode validation image is r34; Wi-Fi is still not operational. The r26 boot attempt led to repeated restarts without a usable USB console. Fastboot subsequently reported a successful rollback of `bootimg` to r25. The last verified image on `recovery` is still r26. Avoid using it as a fallback until its kernel is known to boot.
 
-Offline candidate for the first PCIe enumeration test: `out/pro5-wifi-pcie-enum.img`, source id `fa170eb`, SHA-256 `f13d2531cf9d82ad9cc910a6d7bd6430bde229e476113eb35bcfb702c904f447` (14.74 MiB). It contains the Exynos7420 host driver and PCIe1 DT node. Generic MSI support is selected by `PCIE_DW_HOST`; `brcmfmac` PCIe/SDIO probing remains off. It has not been flashed.
+Fastboot reported a successful write of `out/pro5-wifi-pcie-enum.img` (SHA-256 `f13d2531cf9d82ad9cc910a6d7bd6430bde229e476113eb35bcfb702c904f447`). It and r25 contain byte-identical kernels. The running `/init` matched r25, so attribute the observations to kernel `fa170eb` only. Both kernels under test enable the PCIe host and generic MSI support, with `brcmfmac` PCIe/SDIO probing disabled.
+
+The standalone `out/pro5-wifi-pcie-enum-regmap.img` (SHA-256 `2d6beb6675c80e09d81b622e8ea65593ff03e8c6fb3cda7b62d1df77c22adaeb`) passed local verification. It has the same `42af95e` kernel and DTB as r26, with the older r25 initramfs. This standalone combination was never tested on the device.
+
+## First hardware experiment (2026-12-14)
+
+- Running kernel: `7.3.8+fa170eb-dirty`; USB ECM and telnet came up normally.
+- PCIe probe failed before host initialization: `exynos7420-pcie 157b0000.pcie: error -EBUSY: can't request region for resource [mem 0x105c071c-0x105c071f]`, followed by probe error `-16`. `/sys/bus/pci/devices` was empty. The endpoint was not scanned, so this result says nothing about PCIe link training.
+- The PCIe DTS described `0x105c071c` as a standalone resource. The running kernel's `/proc/iomem` showed `105c0000-105c4fff : 105c0000.system-controller system-controller@105c0000`, confirming the conflict with the PMU syscon in `exynos7.dtsi`.
+- UFS remained available: `/dev/sda44` was mounted at `/data` read-write. A temporary file write, `sync`, readback, removal, and second `sync` all succeeded.
+- Kernel log entries included `watchdog active, reset enabled` and `watchdog feeder started`. The feeder held `/dev/watchdog` open after 690 s of uptime.
+
+## PMU fix, r26 boot and rollback (2026-12-14, UTC+8)
+
+- `42af95e` uses `samsung,pmu-syscon = <&pmu_system_controller>` and accesses offset `0x71c` through the existing regmap. The DTB verifier rejects the old r25 DTB and accepts the one embedded in r26.
+- At 971 s of uptime, SHA-256 over the first 3773 blocks of 4096 bytes on **both** `sda26` and `sda27` matched `out/pro5-rescue-r26.img` (`50707ce8099b5a78cd402012086efb4911d46c8c4ff3f35842ffaa58fc22b42a`). The BCB command was empty. The running kernel still reported `fa170eb` at readback. At that point both partitions shared the same kernel, so rollback required Fastboot and the local [r25 image](rescue.md). The later r25 rollback changed `sda26`; `sda27` remains r26.
+- At 01:24 the USB gadget disappeared. The operator reported repeated resets and an unsuccessful volume-up recovery attempt. Fastboot was present at 01:31. Both slots contained the same kernel, and the initramfs also changed between r25 and r26. These observations alone do not identify the cause of the resets.
+- At 01:34, with approval, platform-tools 28 reported OKAY for both sending and writing the verified [r25 image](rescue.md) to `bootimg` only. Two targeted Fastboot reboot requests timed out; Fastboot later disappeared, and after about 28 seconds the device returned with USB ACM/ECM. The running kernel was r25 and `/data` was read-write. Its pstore held the prior `42af95e` console (57,631 bytes), captured with a matching SHA-256. The detailed console capture remains local and is not part of the public repository.
+
+## r27 first PCIe enumeration and r28 diagnostic candidate (2026-12-14)
+
+- Running kernel: `7.3.8+9b8216e-dirty`; image `out/pro5-wifi-pcie-manual-r27.img`, SHA-256 `7db8cd1fc7756f5a58e08ba7a2e42b297b2f9141a909e7971811da2bbb8b3df3`. The first 3773 blocks read from `sda26` match this hash. Initial startup reached USB ECM, telnet, sshd and `/data` read-write; the watchdog feeder was active.
+- One manual PCIe bind brought the link up at Gen1 x1 and scanned endpoint `0000:01:00.0`, vendor/device `14e4:43ab`, class `0x028000`. Stock `ref/stock/wifi/bcmdhd.cal` says `devid=0x43ab`, consistent with the stock DTS identifying the radio as BCM43455.
+- The sysfs bind did not return before USB reset. Pstore ends after PCI enumeration at `ASPM: default states L1`; it contains no host-probe completion, panic, Oops, soft-lockup, or reset-cause record. Detailed logs are retained locally and are not part of the public repository. The current post-reset `/sys/bus/pci/devices` is empty because automatic probe remains deferred.
+- Do not repeat the same bind on r27. At the end of that experiment, the device was back on r27, with `/data` read-write and no PCI devices listed before the deferred probe. Later r34 boot-mode validation did not retry PCIe; Wi-Fi remains nonfunctional. The historical r27 partition and BCB observations do not describe the current device state.
+- The offline r28 candidate adds logging-only `PRO5PCI:` markers around PCI host scan, per-slot scanning, resource assignment, bus settings, device registration, and runtime-PM setup. Independent review found no control-flow changes and judged the markers sufficient to distinguish those stages. Candidate `out/pro5-wifi-pcie-diagnostic-r28.img`, source `ff4884e`, SHA-256 `ca8c7f5b3f6ae9feedc8b2402b6ab28c469773cbe8fd7aba07a0b8f32afa6d81`; build and embedded-component checks passed. It has not been flashed. A new `sda26` confirmation is required before the next probe.
+
+## Correcting the SDIO reference (2026-12-14)
+
+The supplied BCM4358/4359 SDIO description does not match this handset's observed wiring. The stock device tree labels WLAN as `broadcom,bcm43455_wifi`, places it on PCIe1, and the r27 live PCI scan found endpoint `14e4:43ab`; the stock calibration also declares device ID `0x43ab`. Therefore `mmc-pwrseq-simple`, SDIO LPO wiring, and `brcmfmac*-sdio.bin` are not the active bring-up path for this Pro 5. The current Linux tree's `brcmfmac` PCI ID table does not include `14e4:43ab`; enabling PCIe support alone is not enough. Firmware and board-data compatibility for the PCIe message-buffer protocol remain unverified.
 
 ## Goal and completion criteria
 
@@ -20,7 +49,7 @@ Milestones:
 - The connected r24 kernel reports `7.3.8+f53e248-dirty`; `/sys/bus/pci/devices` is absent and `/sys/class/net` contains only `lo`, `sit0`, and `usb0`. No Wi-Fi hardware has been enumerated in this kernel.
 - `ref/downstream/meizuosc-m576/master-pro5_defconfig` enables the vendor `BCMDHD_PCIE` driver and disables its SDIO mode. The locally inspected source snapshot is `meizuosc/m576` commit `2d3fa1ca1fbc8b52c75b2bcc3784b7e52085768b`; it contains the Exynos7420 PCIe clock sequence and PHY calibration tables in `drivers/pci/host/pci-exynos7420.c` and `pci-exynos7420_cal.c`. This is device-specific source to port carefully, not a Linux 7.3.8 driver.
 - `ref/community-s6` documents a working mainline PCIe Wi-Fi port on another Exynos7420 device (Galaxy S6, BCM4358). The separate `zenlte-linux6` reference documents BCM4359 on the same SoC. These confirm that a mainline port is possible, while their endpoint chips and boards differ from the Pro 5.
-- This Linux tree's `brcmfmac` already handles PCI ID `0x43dc` as BCM4355 and has corresponding PCIe firmware names. Whether the Pro 5 BCM43455 enumerates with that ID and works with that firmware remains unverified; record the ID and chip revision before changing the driver.
+- This Linux tree's `brcmfmac` handles PCI ID `0x43dc` as BCM4355, but its PCI table does not include the observed `14e4:43ab`. The Pro 5 stock calibration declares `devid=0x43ab`; mainline firmware/board-data compatibility is still unverified.
 - `ref/stock/wifi/fw_bcmdhd.bin` contains the string `43455c0-roml` and vendor firmware version `7.45.71.0`. It is a vendor DHD image. A vendor `BCMDHD_PCIE` configuration proves the stock stack used PCIe, but does not prove that this firmware speaks the mainline `brcmfmac` message-buffer protocol. Do not rename the SDIO-labelled copy in `initramfs/lib/firmware/brcm/` and assume it is suitable.
 
 ## Bring-up route
@@ -28,7 +57,7 @@ Milestones:
 1. Preserve the current known-good image and the enabled watchdog/ramoops rescue path. Keep PCIe disabled until the Exynos7420 host driver and its resources are all mapped and compile cleanly.
 2. Port the device-specific Exynos7420 host sequence to the current DesignWare PCI host APIs. Start from the existing mainline `pci-exynos.c` structure, and use the Pro 5 vendor source for its clocks, PMU/SYSREG sequence, calibration writes, PERST, WLAN enable, and controller-specific interrupts. Do not enable the Exynos5433 PHY driver against the 7420 hardware.
 3. Add the PCIe1 device-tree node at the root level, matching the Pro 5 stock resource map and board pinctrl. Root placement is required because the `0x1c000000` config aperture is outside the current Exynos7 `soc` address range. Keep the modem PCIe0 controller disabled.
-4. Build and inspect the resulting config, DTB, and boot image offline. The first hardware experiment enables PCIe host bring-up and the generic MSI support selected by the DesignWare host core; `brcmfmac` PCIe probing stays disabled until the endpoint ID is recorded. The earlier false SDIO setup is removed, and the TF slot (`mmc_2`) stays disabled for this experiment. Its pass condition is endpoint enumeration plus continued USB ECM, UFS reads/writes, and watchdog operation; an absent endpoint with a healthy boot is a PCIe-link failure, while loss of USB/UFS or a watchdog reset is a stop-and-analyze result.
+4. Build and inspect each image offline. The first PCIe enumeration is now recorded at Gen1 x1 with endpoint `14e4:43ab`, but the host probe did not complete and the device reset. Add scan-stage diagnostics before another hardware attempt. Keep `brcmfmac` PCIe probing disabled until the controller probe completes and firmware/board-data compatibility is understood. The earlier false SDIO setup is removed, and the TF slot (`mmc_2`) stays disabled until its separate wiring is verified.
 5. After enumeration, identify the PCI ID and silicon revision. Then select or obtain the matching `brcmfmac` PCIe firmware and CLM data. The FSYS1 PHY reference clock is temporarily marked critical due the shared UFS/PCIe path (TD-32); keep UFS read/write checks in every device experiment. Test probe and scan before configuring Ubuntu networking.
 6. Only after scan works, test association and DHCP through the Wi-Fi interface. Preserve USB ECM as the recovery channel.
 
@@ -41,4 +70,4 @@ The current Pro 5 DTS and defconfig contained an earlier, incorrect SDIO assumpt
 - Do not enable the controller before the complete sequence is reviewed: this SoC can hang on inaccessible or unclocked MMIO.
 - The Exynos7420 PCIe path uses FSYS1 clocks also involved in UFS operation on a closely related board. After PCIe is enabled, verify `/dev/sda` and the root filesystem stay healthy; never test by unbinding the controller while the root filesystem is on UFS.
 - Do not repeat an identical failed hardware experiment. Preserve its logs and identify the earliest failed layer first.
-- Every boot-partition write requires fresh user confirmation. No partition has been written for this Wi-Fi work.
+- Every partition write requires fresh user confirmation.

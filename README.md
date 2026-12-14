@@ -2,20 +2,21 @@
 
 把 **魅族 Pro 5（Meizu Pro 5 / `m86` / M576 / 三星 Exynos 7420）** 移植到 **上游主线 Linux（`v7.3.8`）**，最终目标是纯无头的 Ubuntu arm64 服务器。
 
-> **当前阶段：首个测试镜像已构建，尚未上机。** 仓库里凡是涉及这台设备硬件行为的结论，都还没有设备侧证据。文档中的“实证 / 推断 / 待验证”标注了每条结论的可信程度。
+> **当前阶段：r34 已在真机完成 Linux → Fastboot → Linux 软件往返。** Wi-Fi PCIe 仍在诊断中；各硬件结论和未完成事项见 `docs/`。
 
 ## 现状
 
-- 带 BusyBox 与 USB 网卡（NCM）+ USB 串口的测试 `boot.img`，11.34 MiB。
+- 带 BusyBox 与 USB 网卡 + USB 串口的 headless Linux 启动镜像。
 - 板级设备树 `arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts` 与 `pro5_headless_defconfig`。
-- 4 个内核补丁（见 `patches/`）。
+- 11 个内核补丁（见 `patches/`），包括 PCIe 诊断和 Linux/Fastboot 软件重启支持。
+- PID 1 管理 USB 调试、救援模式和 Ubuntu chroot 服务；`pro5-reboot fastboot` 可从 Linux 请求进入 Fastboot。
 - 状态、实验步骤与主机侧命令见 `docs/test-procedure.md`；临时做法及还清办法见 `docs/tech-debt.md`。
 
 ## 目录
 
 ```
 patches/      对 v7.3.8（提交 5c9866169944）的补丁序列，按序号应用；MANIFEST.tsv 记录基线提交与各补丁的 SHA-256
-initramfs/    BusyBox initramfs 的源文件：/init（configfs gadget、telnetd、DHCP、日志）、pro5-info、etc/
+initramfs/    BusyBox initramfs 的源文件：/init（USB gadget、服务守护、救援和 chroot）、pro5-info、etc/
 tools/        检查、构建、打包脚本；全部用路径作参数，从工作区根目录调用
 docs/         启动链调查记录、技术债表、上机测试步骤
 ```
@@ -24,7 +25,7 @@ docs/         启动链调查记录、技术债表、上机测试步骤
 
 - Linux 源码树本身：用 `patches/` 在上游 tag 上重建。
 - `ref/`（取证用的第三方与原厂材料的副本）与 `private/`（这台设备的分区备份）。文档中以这两个路径引用的证据不随仓库分发。
-- 构建产物（`out/`）。测试镜像没有发布：它还没有在真机上验证过。
+- 构建产物仍保留在本机；本仓库不分发启动镜像。
 
 ## 补丁内容
 
@@ -33,7 +34,12 @@ docs/         启动链调查记录、技术债表、上机测试步骤
 | 0001 | arm64 新增 `BUILTIN_DTB`：用编进内核的设备树替换 bootloader 传入的原厂设备树，只从后者读取 ramdisk 的位置 | 带外，未提交上游 |
 | 0002 | `arm_arch_timer`：识别 `arm,cpu-registers-not-fw-configured` 时改读物理计数器 CNTPCT，并使用物理非安全定时中断 | 带外，未提交上游 |
 | 0003 | `clk: samsung: exynos7`：`aclk_peric0_66` / `aclk_peric1_66` 标记 `CLK_IS_CRITICAL` | 带外，未提交上游 |
-| 0004 | 板级设备树、Makefile 登记、`pro5_headless_defconfig` | 新增文件 |
+| 0004 | 板级设备树、Fastboot / bootloader 重启模式、`pro5_headless_defconfig` | 带外，未提交上游 |
+| 0005 | 硬件重启时保留看门狗复位能力 | 带外，未提交上游 |
+| 0006–0008 | USB bring-up、MCT 延时修复和 Exynos7420 PCIe 主机 | 带外，含诊断和临时规避 |
+| 0009 | PCI 总线扫描阶段日志 | 临时诊断 |
+| 0010 | 系统重启时让 UFS 控制器保持活动 | Pro 5 重启路径修复，待上游评估 |
+| 0011 | 记录重启模式选择与 PMU 寄存器读回 | 临时诊断 |
 
 ## 构建
 
@@ -48,9 +54,9 @@ cd linux && git checkout --detach 5c9866169944 && git apply ../patches/0*.patch 
 make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out/linux pro5_headless_defconfig
 make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out/linux -j"$(nproc)" Image
 
-python3 -I tools/mkinitramfs.py initramfs <静态 arm64 busybox 的路径> out/initramfs.cpio.gz
+sh tools/build-initramfs.sh <静态 arm64 busybox 的路径>
 python3 -I tools/mkbootimg.py --kernel out/linux/arch/arm64/boot/Image \
-    --ramdisk out/initramfs.cpio.gz --output pro5-7.3.8-test.img
+    --ramdisk out/initramfs/initramfs.cpio.gz --output pro5-7.3.8-test.img
 ```
 
 设备树是编进内核的（补丁 0001），`Image` 目标会一并生成，镜像里没有单独的 dtb。打包工具 `tools/mkbootimg.py` 的头部参数取自这台设备的原厂 boot 镜像，并用原厂镜像做过正对照（重新打包结果与原厂文件逐字节一致）。
@@ -59,7 +65,7 @@ python3 -I tools/mkbootimg.py --kernel out/linux/arch/arm64/boot/Image \
 
 完整步骤见 `docs/test-procedure.md`。要点：
 
-- 先用 `fastboot boot` 做不写分区的内存启动；它在这台设备上是否可用还没有结论。
+- 这台设备的 U-Boot 不支持 `fastboot boot`。r34 已真机验证 Linux 可请求进入 Fastboot，主机执行 `fastboot reboot` 后能返回 Linux。
 - 刷写会覆盖 `bootimg` 分区。回退需要自己手里的 `bootimg` 分区备份。
 - 测试镜像的 telnet 与 USB 串口是**无密码 root**，只适合点对点线缆下的调试。
 - 这块板子没有引出调试串口；内核若在 USB 起来之前硬挂死，不会留下任何日志。

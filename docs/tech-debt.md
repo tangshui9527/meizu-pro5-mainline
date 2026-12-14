@@ -22,8 +22,8 @@
 | TD-13 | boot 镜像头 `id` 字段按 AOSP 算法填写，原厂镜像的 id 无法复现 | 已知差异 | 原厂 id `75b1a011…` 与 AOSP 算法不符；原厂镜像是 Magisk 改过的，id 很可能是改之前留下的 → bootloader 不校验（推断）。镜像内未见相关字符串 | 2026-12-13 已实测：带 AOSP 算法 id 的测试镜像被 bootloader 正常加载执行（内核跑到了 samsung_serial_init）→ 不校验 | 已验证（2026-12-13） |
 | TD-14 | `panic=10`：panic 后 10 秒热复位 | 有意取值 | 让 panic 不停在原地，且热复位能保住 pstore | 测试镜像刷进 `bootimg` 后 panic 会形成重启循环，需要按键进 fastboot 才能脱身；届时应改为直接复位进 fastboot（TD-16） | 长期 |
 | TD-15 | BusyBox 用现成的 Ubuntu 静态二进制（1.37.0，`1:1.37.0-7ubuntu1`），不是从源码构建 | 临时取材 | 本机无 arm64 工具链；哈希固定为 `c2f279d1…ec02` | 在沙箱里从源码构建并固定配置 | 待还清 |
-| TD-16 | 主线内核无法让设备直接回到 fastboot（`reboot bootloader`） | 缺失能力 | bootloader 有 `boot_mode` 寄存器路径（`Auto enter bootloader`），但取值未知；原厂 3.10 内核源码未取得 | 读出 uboot 里的判定值或取得下游内核源码后，在设备树里加 `syscon-reboot-mode` | 待还清 |
-| TD-17 | 看门狗挂死救援已启用（2026-12-13 第三轮起）：主线节点 `watchdog@101d0000`（atlas WDT，时钟门 PCLK_WDT = PERIS bit 6 已建模）设为 `okay`，内核命令行 `s3c2410_wdt.tmr_atboot=1 tmr_margin=30` 在探测时武装计时器，`/init` 喂狗保活。挂死 → 30 秒热复位 → 循环可抓 → 黑匣子可读 | 有意启用 | 首轮/二轮实验证明：panic 循环保得住日志（第一轮取证成功），纯挂死只能拔电（第二轮日志报废） | 还未实测：**看门狗复位在本板是热复位还是冷复位未验证**（若为冷复位则日志仍会丢，这本身也是必须实测的信息）；喂狗循环失败模式（`/dev/watchdog` 消失）未测 | 待验证 |
+| TD-16 | Linux 软件进入 Fastboot 并返回 Linux | 带外设备树配置 | r32 只更新 INFORM4 低字节且未触发板级 SWRESET；r33/r34 加入 PMU syscon-reboot 后，已完成两次主机识别 Fastboot、自动 fastboot reboot、SSH 返回 Linux 的往返。r34 另将 INFORM4 改为整字写。详见 [软件重启往返](boot-mode.md) | 无；后续若改动重启设备树，再复验往返 | 已验证（2026-12-14，r34） |
+| TD-17 | 看门狗挂死救援已启用（2026-12-13 第三轮起）：watchdog@101d0000 启用，内核参数 tmr_atboot=1 tmr_margin=30 武装，/init 喂狗保活 | 有意启用 | r29 停止 /dev/watchdog 喂狗后硬件看门狗复位成功；r34 的软件重启已由 PMU SWRESET 完成，watchdog 继续用于挂死恢复 | 无；除非后续发现看门狗影响正常运行 | 长期 |
 | TD-18 | A53 簇没有 PMU 节点 | 有意省略 | 只影响 A53 核上的 perf 计数，不影响启动 | 需要性能分析时补 `arm,cortex-a53-pmu` | 待还清 |
 | TD-19 | 调试串口保留为控制台，但本板没有引出 | 有意保留 | 作为 `/dev/console` 的落点，并让同一镜像可用于焊了测试点的板子 | 不需要 | 长期 |
 | TD-20 | 带外修改要求 `CONFIG_EFI` 关闭 | 约束条件 | EFI stub 改写的是内存里的那份 DTB，内建 DTB 路径下看不到 | TD-01 还清后自然解除 | 长期 |
@@ -40,6 +40,11 @@
 | TD-30 | USB 段挂点定位到 PHY 的 PLL 使能之后：第八轮插桩（37 条标记）最后一条是 `phy_init PHYCLKRST written, settling`，挂在其后的第二次写 PHYCLKRST（清 PORTRESET）。已排除 `fsleep(10)`：arm64 未定义 `ARCH_HAS_READ_CURRENT_TIMER`，`__delay` 用 `loops_per_jiffy` 忙等，与恒 0 的架构计数器无关，且 `calibrate_delay()` 在引导早期已通过 | 待验证假设 | 第八轮 ramoops（`out/pro5-ramoops-raw-8.bin`，27 条标记全序见 `notes/usb-probe-instrumentation.md`） | 假设根治因：PHY 模拟部分仍被 PMU 隔离（`0x105c0704` bit0），PLL 锁不住、后续寄存器访问被硬件扣住；主线只在 `phy_power_on` 解隔离，`phy_init` 不解（假设引导器放手，S6 的 uniLoader 正是如此）。第九轮在 `phy_init` 开头解隔离并打印 PMU 前后值与三个时钟频率 | 待验证 |
 | TD-31 | 补丁 0006（插桩）里混进了实验性的行为改动（`phy_init` 开头的隔离解除 + 时钟频率打印） | 有意为之 | 插桩与实验必须同一轮上机才省得起一轮；同一文件的两处改动无法按主题拆到两个补丁文件（`git diff` 按路径切分） | 隔离假设证实后，把隔离解除迁到独立补丁、剥掉 0006 的插桩 | 待还清 |
 | TD-32 | PCIe1 bring-up 暂时把 `sclk_phy_fsys1_gated` 标记为 `CLK_IS_CRITICAL`，使 FSYS1 PHY 参考时钟保持开启 | 临时规避 | Exynos7420 的该时钟路径可能由 UFS 与 PCIe1 共用；相关 Exynos7420 设备的社区移植记录也要求谨慎处理共享 FSYS1 时钟（`ref/community-s6/`）。Pro 5 上具体依赖尚未测量 | 建立 UFS 与 PCIe1 的完整时钟/电源域模型；确认冷启动 PCIe 枚举和 UFS 长时读写稳定后，评估改为按需门控 | 待验证 |
+
+| TD-33 | Pro 5 诊断内核暂缓 PCIe1 自动探测，需管理员经 sysfs 手动触发。枚举试验用 `pci=nomsi` 绕过通用 MSI 注册 | 临时诊断 | r26 的 `42af95e` 曾出现 IRQ 类型告警和软锁死；r27 单次手动绑定记录到 Gen1 x1 链路和端点 `14e4:43ab`，但 host probe 未完成，设备随后重启。证据见 [Wi-Fi 记录](wifi-pcie.md) 和 `out/r27-pcie-manual-20261214-console-ramoops-0.log` | 用 r28 阶段标记定位停点；确认 host probe 可返回、端点持续可见且 UFS 稳定后，再移除临时参数和手动入口并恢复自动探测 | 待定位 |
+| TD-34 | 通用 PCI 核心暂加 PRO5PCI 日志，标记每个总线/设备槽扫描及 host probe 的扫描、资源分配、设备注册阶段 | 临时诊断 | r27 pstore 最后停在 endpoint ASPM 初始化后，未出现 host probe 完成或复位原因。r28 候选已加入阶段标记，尚未上机验证 | 定位并修复实际挂点后移除临时标记；记录在 pstore 的信息量足够后不保留逐槽日志 | 待验证 |
+| TD-35 | Ubuntu chroot 中的 /dev/pro5-reboot helper 暴露 | 已验证修复 | r29 的非递归 /dev bind 没传播嵌套挂载；r30 在 bind /dev 到 chroot 后直接 bind helper，真机 test -x /dev/pro5-reboot 成功，helper 能请求系统重启 | 无；若后续改动 /init 则重验 | 已验证（2026-12-14，r30） |
+| TD-36 | syscon reboot-mode 插桩记录 notifier 命令、magic 和 INFORM4 写入/读回；PMU debugfs registers 文件遍历地址会触发同步外部 abort | 临时诊断 | r34 已串口确认 0xfc 整字写入、读回 0x000000fc，且完成 Linux/Fastboot 往返。对 /sys/kernel/debug/regmap/dummy-system-controller@0x00000000105c0000/registers 执行 grep 曾在 regmap_mmio_read32le 发生 abort，证据 out/pro5-r30-console-20261214.log | 本轮诊断结束后移除通用插桩；永不再读取整份 PMU registers | 待还清 |
 
 ## 登记规则
 

@@ -55,6 +55,12 @@ emit 0007-clocksource-exynos-mct-start-the-frc-and-feed-the-delay-loop.patch \
 emit 0008-pci-exynos7420-add-the-pro5-wifi-pcie-host.patch \
 	drivers/pci/controller/dwc/Kconfig drivers/pci/controller/dwc/Makefile \
 	drivers/pci/controller/dwc/pci-exynos7420.c
+emit 0009-pci-core-add-probe-stage-diagnostics.patch \
+	drivers/pci/probe.c
+emit 0010-ufs-core-skip-host-suspend-during-system-restart.patch \
+	drivers/ufs/core/ufshcd.c
+emit 0011-power-reset-log-reboot-mode-selection-and-readback.patch \
+	drivers/power/reset/reboot-mode.c drivers/power/reset/syscon-reboot-mode.c
 
 BASE=$(cd "$TREE" && git rev-parse HEAD)
 COVERED=$(for f in "$OUT"/0*.patch; do grep '^diff --git ' "$f"; done |

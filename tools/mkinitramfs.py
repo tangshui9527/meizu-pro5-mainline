@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Build the BusyBox initramfs: stage the files, then write a gzip'd newc cpio.
 
-Usage: mkinitramfs.py SOURCE_DIR BUSYBOX_BINARY OUTPUT_CPIO_GZ
+Usage: mkinitramfs.py SOURCE_DIR BUSYBOX_BINARY OUTPUT_CPIO_GZ [PRO5_REBOOT]
 
 SOURCE_DIR is copied as it is (paths, permissions and symlinks kept) and
-becomes the root of the initramfs; the BusyBox binary is added as
-/bin/busybox with /bin/sh linked to it. Device nodes are left out on purpose:
+becomes the root of the initramfs; BusyBox is added as /bin/busybox with
+/bin/sh linked to it. When PRO5_REBOOT is given, it is installed at
+/bin/pro5-reboot. Device nodes are left out on purpose:
 the kernel mounts devtmpfs over /dev and makes them.
 
 The archive is reproducible: entries are sorted, owners are root, times are
@@ -43,7 +44,7 @@ def newc_entry(ino, name, mode, data=b""):
     return out + data + b"\0" * (-len(data) % 4)
 
 
-def stage(source, busybox, root):
+def stage(source, busybox, reboot_helper, root):
     """Copy the source tree, add BusyBox and the mount points; return its sha256."""
     shutil.copytree(source, root, symlinks=True,
                     ignore=shutil.ignore_patterns("applets.txt"))
@@ -54,6 +55,10 @@ def stage(source, busybox, root):
     bb = os.path.join(root, "bin", "busybox")
     shutil.copyfile(busybox, bb)
     os.chmod(bb, 0o755)
+    if reboot_helper:
+        helper = os.path.join(root, "bin", "pro5-reboot")
+        shutil.copyfile(reboot_helper, helper)
+        os.chmod(helper, 0o755)
     # One link per applet, so that every command works even if this busybox
     # was built without "busybox --install". applets.txt is the list of names
     # in this very binary (tools/busybox-applets.py).
@@ -91,12 +96,13 @@ def collect(root):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
-    source, busybox, output = sys.argv[1:]
+    source, busybox, output = sys.argv[1:4]
+    reboot_helper = sys.argv[4] if len(sys.argv) == 5 else None
     root = os.path.join(os.path.dirname(os.path.abspath(output)), "initramfs-root")
     shutil.rmtree(root, ignore_errors=True)
-    busybox_hash = stage(source, busybox, root)
+    busybox_hash = stage(source, busybox, reboot_helper, root)
 
     entries = collect(root)
     blob = io.BytesIO()

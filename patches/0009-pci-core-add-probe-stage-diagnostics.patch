@@ -1,0 +1,73 @@
+diff --git a/drivers/pci/probe.c b/drivers/pci/probe.c
+index 46121c22b..a3b563463 100644
+--- a/drivers/pci/probe.c
++++ b/drivers/pci/probe.c
+@@ -3094,11 +3094,18 @@ static unsigned int pci_scan_child_bus_extend(struct pci_bus *bus,
+ 	unsigned int devnr, cmax, max = start;
+ 	struct pci_dev *dev;
+ 
++	dev_info(&bus->dev, "PRO5PCI: scan bus %04x:%02x begin\n",
++		 pci_domain_nr(bus), bus->number);
+ 	dev_dbg(&bus->dev, "scanning bus\n");
+ 
+ 	/* Go find them, Rover! */
+-	for (devnr = 0; devnr < PCI_MAX_NR_DEVS; devnr++)
++	for (devnr = 0; devnr < PCI_MAX_NR_DEVS; devnr++) {
++		dev_info(&bus->dev, "PRO5PCI: scan bus %04x:%02x slot %02x\n",
++			 pci_domain_nr(bus), bus->number, devnr);
+ 		pci_scan_slot(bus, PCI_DEVFN(devnr, 0));
++	}
++	dev_info(&bus->dev, "PRO5PCI: scan bus %04x:%02x slots done\n",
++		 pci_domain_nr(bus), bus->number);
+ 
+ 	/* Reserve buses for SR-IOV capability */
+ 	used_buses = pci_iov_bus_range(bus);
+@@ -3199,6 +3206,8 @@ static unsigned int pci_scan_child_bus_extend(struct pci_bus *bus,
+ 	 * Return how far we've got finding sub-buses.
+ 	 */
+ 	dev_dbg(&bus->dev, "bus scan returning with max=%02x\n", max);
++	dev_info(&bus->dev, "PRO5PCI: scan bus %04x:%02x done max=%02x\n",
++		 pci_domain_nr(bus), bus->number, max);
+ 	return max;
+ }
+ 
+@@ -3269,9 +3278,11 @@ int pci_host_probe(struct pci_host_bridge *bridge)
+ 	struct pci_bus *bus, *child;
+ 	int ret;
+ 
++	dev_info(bridge->dev.parent, "PRO5PCI: host root scan begin\n");
+ 	pci_lock_rescan_remove();
+ 	ret = pci_scan_root_bus_bridge(bridge);
+ 	pci_unlock_rescan_remove();
++	dev_info(bridge->dev.parent, "PRO5PCI: host root scan returned %d\n", ret);
+ 	if (ret < 0) {
+ 		dev_err(bridge->dev.parent, "Scanning root bridge failed");
+ 		return ret;
+@@ -3287,14 +3298,19 @@ int pci_host_probe(struct pci_host_bridge *bridge)
+ 	 * Assign whatever was left unassigned. If we didn't claim above,
+ 	 * this will reassign everything.
+ 	 */
++	dev_info(bridge->dev.parent, "PRO5PCI: resource assignment begin\n");
+ 	pci_assign_unassigned_root_bus_resources(bus);
++	dev_info(bridge->dev.parent, "PRO5PCI: resource assignment done\n");
+ 
+ 	list_for_each_entry(child, &bus->children, node)
+ 		pcie_bus_configure_settings(child);
++	dev_info(bridge->dev.parent, "PRO5PCI: bus settings done\n");
+ 
++	dev_info(bridge->dev.parent, "PRO5PCI: device registration begin\n");
+ 	pci_lock_rescan_remove();
+ 	pci_bus_add_devices(bus);
+ 	pci_unlock_rescan_remove();
++	dev_info(bridge->dev.parent, "PRO5PCI: device registration done\n");
+ 
+ 	/*
+ 	 * Ensure pm_runtime_enable() is called for the controller drivers
+@@ -3305,6 +3321,7 @@ int pci_host_probe(struct pci_host_bridge *bridge)
+ 	pm_runtime_set_active(&bridge->dev);
+ 	pm_runtime_no_callbacks(&bridge->dev);
+ 	devm_pm_runtime_enable(&bridge->dev);
++	dev_info(bridge->dev.parent, "PRO5PCI: runtime PM setup done\n");
+ 
+ 	return 0;
+ }

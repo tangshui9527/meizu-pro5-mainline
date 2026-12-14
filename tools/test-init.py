@@ -54,14 +54,15 @@ SCENARIOS = [
     ("ecm (the default)", "", "15500000.dwc3", True, True,
      ["usb gadget mode: ecm, device 172.16.44.1/24, host 172.16.44.2",
       "gadget bound to UDC 15500000.dwc3 after 0s", "usb0: 172.16.44.1/24, host side 172.16.44.2",
-      "telnetd listening on port 23"]),
+      "telnetd started on port 23 (root shell, no password)"]),
     ("rndis", "gadget=rndis panic=10", "15500000.dwc3", True, True,
      ["usb gadget mode: rndis, device 172.16.43.1/24, host 172.16.43.2",
       "gadget bound to UDC 15500000.dwc3", "usb0: 172.16.43.1/24, host side 172.16.43.2"]),
     ("unknown gadget name falls back to ecm", "gadget=ether", "xhci-hcd.0.auto", True, True,
      ["usb gadget mode: ecm, device 172.16.44.1/24", "gadget bound to UDC xhci-hcd.0.auto"]),
     ("no UDC", "", "", True, True,
-     ["no UDC after 60s: the USB controller driver did not probe", "telnetd listening on port 23"]),
+     ["no UDC after 60s: the USB controller driver did not probe",
+      "telnetd started on port 23 (root shell, no password)"]),
     ("no gadget support", "", "15500000.dwc3", False, True,
      ["no USB gadget support in the kernel: usb_gadget is missing from configfs"]),
     ("busybox without dmesg -w", "", "15500000.dwc3", True, False,
@@ -139,6 +140,17 @@ def run(script, init, name, cmdline, udc, gadget, dmesg_w, must_say, wait_second
 
         with open(init, encoding="utf-8") as f:
             text = rewrite(f.read(), root)
+        # There is no userdata block device in the host fixture. Keep the
+        # missing-device branch, but avoid spending 30 seconds polling it.
+        text = text.replace(
+            'while [ ! -b "$USERDATA" ] && [ "$i" -lt 30 ]; do\n'
+            '\tsleep 1\n'
+            '\ti=$((i + 1))\n'
+            'done\nDATA_OK=0',
+            'while [ ! -b "$USERDATA" ] && [ "$i" -lt 30 ]; do\n'
+            '\tsleep 0.01\n'
+            '\ti=$((i + 1))\n'
+            'done\nDATA_OK=0')
         # "echo usb0 > ifname" lands in a plain file, so the name reads back as usb0
         patched = root + "/init"
         with open(patched, "w") as f:

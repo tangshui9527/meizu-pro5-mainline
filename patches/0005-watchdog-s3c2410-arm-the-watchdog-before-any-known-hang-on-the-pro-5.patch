@@ -1,8 +1,16 @@
 diff --git a/drivers/watchdog/s3c2410_wdt.c b/drivers/watchdog/s3c2410_wdt.c
-index e31f93db0..58b20d40d 100644
+index e31f93db0..b29e2b34f 100644
 --- a/drivers/watchdog/s3c2410_wdt.c
 +++ b/drivers/watchdog/s3c2410_wdt.c
-@@ -59,6 +59,61 @@
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <linux/bits.h>
++#include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
+ #include <linux/types.h>
+@@ -59,6 +60,61 @@
  #define EXYNOS5_RST_STAT_REG_OFFSET		0x0404
  #define EXYNOS5_WDT_DISABLE_REG_OFFSET		0x0408
  #define EXYNOS5_WDT_MASK_RESET_REG_OFFSET	0x040c
@@ -64,3 +72,19 @@ index e31f93db0..58b20d40d 100644
  #define EXYNOS850_CLUSTER0_NONCPU_OUT		0x1220
  #define EXYNOS850_CLUSTER0_NONCPU_INT_EN	0x1244
  #define EXYNOS850_CLUSTER1_NONCPU_OUT		0x1620
+@@ -881,6 +937,15 @@ static void s3c2410wdt_shutdown(struct platform_device *dev)
+ {
+ 	struct s3c2410_wdt *wdt = platform_get_drvdata(dev);
+ 
++	/*
++	 * kernel_restart_prepare() sets SYSTEM_RESTART before device_shutdown().
++	 * Keep the PMU watchdog reset path enabled for the restart handler below;
++	 * disabling it here leaves the programmed watchdog unable to reset the
++	 * SoC. Poweroff and halt still stop the watchdog as before.
++	 */
++	if (system_state == SYSTEM_RESTART)
++		return;
++
+ 	s3c2410wdt_enable(wdt, false);
+ 	s3c2410wdt_stop(&wdt->wdt_device);
+ }

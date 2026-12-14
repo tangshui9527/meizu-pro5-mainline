@@ -19,6 +19,7 @@
 # that can fail reports through the kernel log instead.
 
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export ENV=/etc/profile
 
 # Progress goes to the kernel log: it reaches the host as soon as the serial
 # console connects, and it is kept by pstore across a warm reset.
@@ -38,6 +39,15 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts /run /tmp /data /sys/fs/cgroup
 mount -t devpts devpts /dev/pts
+if [ -x /bin/pro5-reboot ]; then
+	: > /dev/pro5-reboot 2>/dev/null
+	if mount --bind /bin/pro5-reboot /dev/pro5-reboot 2>/dev/null; then
+		log "pro5-reboot ready at /bin/pro5-reboot and /dev/pro5-reboot"
+	else
+		rm -f /dev/pro5-reboot
+		log "could not expose pro5-reboot in /dev"
+	fi
+fi
 mount -t tmpfs tmpfs /tmp -o mode=1777
 mount -t tmpfs tmpfs /run
 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
@@ -85,8 +95,10 @@ log "started: $(cat /proc/version 2>/dev/null)"
 log "cmdline: $CMDLINE"
 if [ "$RESCUE" = 1 ]; then
 	log "mode: RESCUE (booted from the recovery partition)"
+	hostname pro5-rescue 2>/dev/null
 else
 	log "mode: normal"
+	hostname pro5 2>/dev/null
 fi
 
 MODE=ecm
@@ -187,14 +199,55 @@ while [ ! -b "$USERDATA" ] && [ "$i" -lt 30 ]; do
 	sleep 1
 	i=$((i + 1))
 done
+DATA_OK=0
 if [ -b "$USERDATA" ]; then
 	if mount -t ext4 "$USERDATA" /data 2>/dev/null; then
+		DATA_OK=1
 		log "userdata mounted at /data"
 	else
 		log "userdata could not be mounted; continuing without the rootfs"
 	fi
 else
 	log "no $USERDATA: continuing without the rootfs"
+fi
+
+# Publish which mode this is, for scripts and for the shell prompt. /run is
+# a small tmpfs, so this can never go stale across a power cycle; the
+# persistent record is the boot.log on userdata below.
+MODE_NAME=normal
+[ "$RESCUE" = 1 ] && MODE_NAME=rescue
+HOSTNAME_NOW=$(hostname 2>/dev/null)
+BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+{
+	echo "mode=$MODE_NAME"
+	echo "hostname=$HOSTNAME_NOW"
+	echo "boot_id=$BOOT_ID"
+	echo "kernel=$(cat /proc/version 2>/dev/null)"
+} > /run/pro5-mode
+
+if [ "$DATA_OK" = 1 ] && [ -d "$ROOT" ]; then
+	mkdir -p "$ROOT/run" 2>/dev/null
+	cp /run/pro5-mode "$ROOT/run/pro5-mode" 2>/dev/null
+fi
+
+# A short history on the one partition that survives a power cycle. The
+# device has no RTC, so a 1970 timestamp is recorded as "clock-unset" rather
+# than as a fact.
+if [ "$DATA_OK" = 1 ]; then
+	LOGDIR=/data/pro5
+	mkdir -p "$LOGDIR/rescue.d" 2>/dev/null
+	if [ ! -f "$LOGDIR/rescue.d/README" ]; then
+		printf '%s\n' '把临时修复脚本放在这个目录里；救援模式不会自动执行，需要手动 sh 运行。' \
+			> "$LOGDIR/rescue.d/README" 2>/dev/null
+	fi
+	NOW=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)
+	case "$NOW" in
+	1970-*|1969-*|'') NOW="clock-unset" ;;
+	esac
+	printf '%s mode=%s hostname=%s kernel=%s boot_id=%s\n' \
+		"$NOW" "$MODE_NAME" "$HOSTNAME_NOW" \
+		"$(cat /proc/version 2>/dev/null)" "$BOOT_ID" \
+		>> "$LOGDIR/boot.log" 2>/dev/null
 fi
 
 # DHCP on the network interface, for hosts that take an address by
@@ -256,6 +309,14 @@ if [ "$RESCUE" = 0 ] && [ -x "$ROOT/usr/sbin/sshd" ]; then
 	mount --bind /proc "$ROOT/proc" 2>/dev/null
 	mount --bind /sys "$ROOT/sys" 2>/dev/null
 	mount --bind /dev "$ROOT/dev" 2>/dev/null
+	if [ -x /bin/pro5-reboot ]; then
+		: > "$ROOT/dev/pro5-reboot" 2>/dev/null
+		if mount --bind /bin/pro5-reboot "$ROOT/dev/pro5-reboot" 2>/dev/null; then
+			log "pro5-reboot exposed inside $ROOT"
+		else
+			log "could not expose pro5-reboot inside $ROOT"
+		fi
+	fi
 	mount --bind /dev/pts "$ROOT/dev/pts" 2>/dev/null
 	mount --bind /sys/fs/cgroup "$ROOT/sys/fs/cgroup" 2>/dev/null
 	(
@@ -279,7 +340,7 @@ if [ -d "$ROOT/usr/bin" ]; then
 fi
 
 log "ready: rescue=$RESCUE, net=$NET_IP, telnet=23, serial=/dev/ttyGS0"
-log "helpers: rescue-enter (set the BCB), rescue-exit (clear it), pro5-info"
+log "helpers: rescue-enter, rescue-exit, pro5-info, pro5-reboot fastboot"
 
 # PID 1 stays alive. The real work is in the supervisors above.
 while :; do

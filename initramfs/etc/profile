@@ -1,0 +1,14 @@
+# Interactive shells on the Pro 5: make the boot mode obvious.
+MODE=normal
+if [ -r /run/pro5-mode ]; then
+	while IFS='=' read -r key value; do
+		[ "$key" = mode ] && MODE=$value
+	done < /run/pro5-mode
+fi
+
+if [ "$MODE" = rescue ]; then
+	PS1='[RESCUE] pro5-rescue:\w # '
+else
+	PS1='pro5:\w # '
+fi
+export PS1

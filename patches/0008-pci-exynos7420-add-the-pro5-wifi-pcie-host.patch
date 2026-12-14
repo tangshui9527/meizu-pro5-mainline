@@ -1,14 +1,15 @@
 diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
-index dcfbe7e22..422ead8bb 100644
+index dcfbe7e22..8981d85b7 100644
 --- a/drivers/pci/controller/dwc/Kconfig
 +++ b/drivers/pci/controller/dwc/Kconfig
-@@ -403,6 +403,14 @@ config PCI_EXYNOS
+@@ -403,6 +403,15 @@ config PCI_EXYNOS
  	  hardware and therefore the driver re-uses the DesignWare core
  	  functions to implement the driver.
  
 +config PCI_EXYNOS7420
 +	bool "Samsung Exynos7420 PCIe controller"
 +	depends on ARCH_EXYNOS || COMPILE_TEST
++	select MFD_SYSCON
 +	select PCIE_DW_HOST
 +	help
 +	  Enables the Exynos7420 PCIe1 host controller used by the Pro 5 Wi-Fi
@@ -31,10 +32,10 @@ index d4f88cfc6..7bca7f92d 100644
  obj-$(CONFIG_PCIE_NXP_S32G) += pcie-nxp-s32g.o
 diff --git a/drivers/pci/controller/dwc/pci-exynos7420.c b/drivers/pci/controller/dwc/pci-exynos7420.c
 new file mode 100644
-index 000000000..f566c1c66
+index 000000000..2a1cc4219
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pci-exynos7420.c
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,287 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Exynos7420 PCIe host controller.
@@ -51,9 +52,11 @@ index 000000000..f566c1c66
 +#include <linux/gpio/consumer.h>
 +#include <linux/io.h>
 +#include <linux/kernel.h>
++#include <linux/mfd/syscon.h>
 +#include <linux/module.h>
 +#include <linux/of.h>
 +#include <linux/platform_device.h>
++#include <linux/regmap.h>
 +
 +#include "pcie-designware.h"
 +
@@ -69,6 +72,7 @@ index 000000000..f566c1c66
 +#define EXYNOS7420_PCIE_ELBI_SLV_ARMISC	0x120
 +#define EXYNOS7420_PCIE_DBI_ENABLE	BIT(21)
 +#define EXYNOS7420_PCIE_LINK_UP		BIT(4)
++#define EXYNOS7420_PMU_WIFI_CONTROL	0x071c
 +
 +struct exynos7420_pcie {
 +	struct dw_pcie pci;
@@ -76,7 +80,7 @@ index 000000000..f566c1c66
 +	int num_clks;
 +	void __iomem *phy_base;
 +	void __iomem *sysreg_base;
-+	void __iomem *pmu_base;
++	struct regmap *pmu;
 +	void __iomem *cmu_base;
 +	void __iomem *phy_pcs_base;
 +	struct gpio_desc *perst;
@@ -171,8 +175,12 @@ index 000000000..f566c1c66
 +
 +static bool exynos7420_pcie_link_up(struct dw_pcie *pci)
 +{
-+	return readl(pci->elbi_base + EXYNOS7420_PCIE_LINK_STATUS) &
-+	       EXYNOS7420_PCIE_LINK_UP;
++	u32 status = readl(pci->elbi_base + EXYNOS7420_PCIE_LINK_STATUS);
++
++	if (!(status & EXYNOS7420_PCIE_LINK_UP))
++		dev_info_ratelimited(pci->dev, "ELBI link status %#x\n", status);
++
++	return status & EXYNOS7420_PCIE_LINK_UP;
 +}
 +
 +static int exynos7420_pcie_start_link(struct dw_pcie *pci)
@@ -181,6 +189,7 @@ index 000000000..f566c1c66
 +
 +	val = readl(pci->elbi_base + EXYNOS7420_PCIE_SW_WAKE);
 +	writel(val & ~BIT(1), pci->elbi_base + EXYNOS7420_PCIE_SW_WAKE);
++	dev_info(pci->dev, "starting link training\n");
 +	writel(1, pci->elbi_base + EXYNOS7420_PCIE_APP_LTSSM);
 +
 +	return 0;
@@ -191,11 +200,14 @@ index 000000000..f566c1c66
 +	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
 +	struct exynos7420_pcie *pcie = to_exynos7420_pcie(pci);
 +	u32 val;
++	int ret;
 +
 +	/* The WLAN enable line is GPIO-controlled in the stock board tree. */
 +	gpiod_set_value_cansleep(pcie->wl_en, 1);
 +	msleep(200);
-+	writel(BIT(0), pcie->pmu_base);
++	ret = regmap_write(pcie->pmu, EXYNOS7420_PMU_WIFI_CONTROL, BIT(0));
++	if (ret)
++		return ret;
 +	gpiod_set_value_cansleep(pcie->perst, 0);
 +	msleep(80);
 +
@@ -208,6 +220,8 @@ index 000000000..f566c1c66
 +	writel(1, pci->elbi_base + EXYNOS7420_PCIE_L1_BUG_FIX);
 +
 +	exynos7420_pcie_phy_config(pcie);
++	dev_info(pci->dev, "PHY configured, MSI %s\n",
++		 pci_msi_enabled() ? "enabled" : "disabled");
 +	return 0;
 +}
 +
@@ -228,6 +242,17 @@ index 000000000..f566c1c66
 +	struct exynos7420_pcie *pcie;
 +	int ret;
 +
++	/* TD-33: allow one explicit bind after USB and ramoops are live. */
++	if (!of_device_is_compatible(dev->of_node, "samsung,exynos7420-pcie"))
++		return -ENODEV;
++	if (device_match_driver_override(dev, dev->driver) != 1) {
++		dev_info(dev, "waiting for manual PCIe probe\n");
++		return -ENODEV;
++	}
++	ret = device_set_driver_override(dev, "");
++	if (ret)
++		return ret;
++
 +	pcie = devm_kzalloc(dev, sizeof(*pcie), GFP_KERNEL);
 +	if (!pcie)
 +		return -ENOMEM;
@@ -240,9 +265,11 @@ index 000000000..f566c1c66
 +	pcie->sysreg_base = devm_platform_ioremap_resource_byname(pdev, "block");
 +	if (IS_ERR(pcie->sysreg_base))
 +		return PTR_ERR(pcie->sysreg_base);
-+	pcie->pmu_base = devm_platform_ioremap_resource_byname(pdev, "pmu");
-+	if (IS_ERR(pcie->pmu_base))
-+		return PTR_ERR(pcie->pmu_base);
++	pcie->pmu = syscon_regmap_lookup_by_phandle(dev->of_node,
++						    "samsung,pmu-syscon");
++	if (IS_ERR(pcie->pmu))
++		return dev_err_probe(dev, PTR_ERR(pcie->pmu),
++				     "failed to get PMU syscon\n");
 +	pcie->cmu_base = devm_platform_ioremap_resource_byname(pdev, "cmu");
 +	if (IS_ERR(pcie->cmu_base))
 +		return PTR_ERR(pcie->cmu_base);
@@ -269,10 +296,13 @@ index 000000000..f566c1c66
 +	platform_set_drvdata(pdev, pcie);
 +	pcie->pci.pp.ops = &exynos7420_pcie_host_ops;
 +
++	dev_info(dev, "starting manual PCIe probe\n");
 +	ret = dw_pcie_host_init(&pcie->pci.pp);
 +	if (ret)
 +		return dev_err_probe(dev, ret, "failed to initialize PCIe host\n");
 +
++	dev_info(dev, "host probe complete, ELBI link status %#x\n",
++		 readl(pcie->pci.elbi_base + EXYNOS7420_PCIE_LINK_STATUS));
 +	return 0;
 +}
 +

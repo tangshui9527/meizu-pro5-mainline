@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..8a25a4931
+index 000000000..76d287de7
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,296 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -54,7 +54,8 @@ index 000000000..8a25a4931
 +		 * show for it; each one is listed in docs/tech-debt.md with what
 +		 * it takes to remove it.
 +		 */
-+		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30";
++		/* TD-33: isolate PCIe enumeration from the unverified MSI path. */
++		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi";
 +	};
 +
 +	memory@40000000 {
@@ -79,6 +80,30 @@ index 000000000..8a25a4931
 +			record-size = <0x40000>;
 +			console-size = <0x40000>;
 +		};
++	};
++};
++
++&pmu_system_controller {
++	/* Match the vendor m86_restart(): write PMU INFORM4, then trigger SWRESET. */
++	syscon-reboot {
++		compatible = "syscon-reboot";
++		offset = <0x0400>;
++		mask = <0x00000001>;
++		value = <0x00000001>;
++	};
++
++	/*
++	 * Pro 5 M576 uses 0xfc for Fastboot. 0xfe instead requests U-Boot's
++	 * automatic bootloader path. Confirmed against Meizu's mach-m86.c
++	 * (m576 2d3fa1c) and the local stock U-Boot on 2026-12-14.
++	 */
++	reboot-mode {
++		compatible = "syscon-reboot-mode";
++		offset = <0x0810>;
++		/* Vendor m86_restart() overwrites SYSIP_DAT0 with a 32-bit write. */
++		mask = <0xffffffff>;
++		mode-fastboot = <0x000000fc>;
++		mode-bootloader = <0x000000fe>;
 +	};
 +};
 +
@@ -251,13 +276,13 @@ index 000000000..8a25a4931
 +			<0x0 0x15660000 0x0 0x1000>, /* ELBI */
 +			<0x0 0x15630000 0x0 0x1000>, /* combo PHY */
 +			<0x0 0x1005265c 0x0 0x4>,    /* SYSREG */
-+			<0x0 0x105c071c 0x0 0x4>,    /* PMU */
 +			<0x0 0x156e0f00 0x0 0x4>,    /* CMU */
 +			<0x0 0x156f00e4 0x0 0x4>,    /* combo PHY PCS */
 +			<0x0 0x1c000000 0x0 0x1000>; /* config aperture */
-+		reg-names = "dbi", "elbi", "phy", "block", "pmu",
++		reg-names = "dbi", "elbi", "phy", "block",
 +			    "cmu", "phy_pcs", "config";
-+		interrupts = <GIC_SPI 205 IRQ_TYPE_NONE>;
++		samsung,pmu-syscon = <&pmu_system_controller>;
++		interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
 +		clocks = <&clock_fsys1 ACLK_XIU_WIFI1X>,
 +			 <&clock_fsys1 ACLK_AHB2AXI_PCIE_WIFI1>,
 +			 <&clock_fsys1 ACLK_PCIE_WIFI1_MSTR>,
@@ -289,10 +314,10 @@ index 000000000..8a25a4931
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..92236ec60
+index 000000000..eba5de2f5
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,202 @@
 +# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
 +#
 +# The kernel and the BusyBox initramfs are packed into a boot image whose
@@ -352,6 +377,7 @@ index 000000000..92236ec60
 +CONFIG_POWER_RESET=y
 +CONFIG_POWER_RESET_SYSCON=y
 +CONFIG_POWER_RESET_SYSCON_POWEROFF=y
++CONFIG_SYSCON_REBOOT_MODE=y
 +
 +# Debug UART: not wired to a test point on this board, kept as the console
 +# sink so that the same image can be used on one that has it.

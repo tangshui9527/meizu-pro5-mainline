@@ -1,6 +1,6 @@
 # 救援模式（rescue mode）
 
-最后更新：2026-12-14（CST）｜验收镜像：`out/pro5-rescue-r25.img`
+最后更新：2026-12-14（CST）｜救援模式验收基线：r25。当前 `sda26` 运行 r34，Linux/Fastboot 软件往返已验收；`sda27` 仍为未通过启动验收的 r26，misc BCB 未修改。不要通过 BCB 选择 recovery。
 
 ---
 
@@ -53,7 +53,7 @@ BCB 是**粘性**的：设了不清，每次上电都会进救援，不是一次
 只剩 fastboot 时的恢复链：
 
 ```sh
-tools/pt28/fastboot flash bootimg out/pro5-rescue-r25.img
+fastboot flash bootimg out/pro5-rescue-r25.img
 # 正常上电 → 系统起来后执行 rescue-enter → 再断电上电
 ```
 
@@ -97,7 +97,7 @@ dd if=/dev/sda27 bs=4096 count=3773 | sha256sum
 
 两个分区回读的 sha256 均与镜像一致。
 
-fastboot 刷写注意：现代 fastboot 37 会在 `getvar` 阶段挂住；用 `tools/pt28/fastboot`（platform-tools 28.0.2），在干净上电后的 fastboot 状态直接 `flash`，不要先跑 `getvar`。同一次会话里连续刷第二个大包可能在 Sending 阶段挂住，挂住后只能断电重来。
+fastboot 刷写注意：现代 fastboot 37 会在 `getvar` 阶段挂住；本机已验证 platform-tools 28.0.2，在干净上电后的 fastboot 状态直接 `flash`，不要先跑 `getvar`。同一次会话里连续刷第二个大包可能在 Sending 阶段挂住，挂住后只能断电重来。
 
 ## 5. 注意
 
