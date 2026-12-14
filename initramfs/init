@@ -297,9 +297,13 @@ EOF
 	done
 ) &
 
-# telnet on port 23, restarted whenever it is gone.
+# telnet on port 23, restarted whenever it is gone. The supervisor checks
+# /run/halt-supervisors first so that the hand-over below can retire it —
+# an orphaned supervisor would keep respawning an unauthenticated root
+# shell on the network after systemd took over.
 (
 	while :; do
+		[ -e /run/halt-supervisors ] && exit 0
 		if ! pidof telnetd >/dev/null 2>&1; then
 			telnetd -p 23 -l /bin/sh >/dev/null 2>&1
 			log "telnetd started on port 23 (root shell, no password)"
@@ -342,6 +346,7 @@ if [ "$RESCUE" = 0 ] && [ -x "$ROOT/usr/sbin/sshd" ]; then
 	mount --bind /sys/fs/cgroup "$ROOT/sys/fs/cgroup" 2>/dev/null
 	(
 		while :; do
+			[ -e /run/halt-supervisors ] && exit 0
 			if ! pidof sshd >/dev/null 2>&1; then
 				chroot "$ROOT" /usr/sbin/sshd -p 22 2>/dev/null
 				log "sshd started on port 22 in $ROOT"
@@ -439,24 +444,74 @@ log "ready: rescue=$RESCUE, net=$NET_IP, telnet=23, serial=/dev/ttyGS0"
 log "helpers: rescue-enter, rescue-exit, pro5-info, pro5-reboot fastboot"
 
 # PID 1 stays alive. The real work is in the supervisors above — and the
-# main loop below also watches for the one-shot hand-over flag: when
-# /run/boot-ubuntu exists (touch it from the telnet shell), PID 1 binds the
-# Ubuntu rootfs to /mnt/ubuntu, stretches the watchdog grace to 120 s
-# (systemd's RuntimeWatchdogSec takes over feeding from there) and execs
-# /lib/systemd/systemd as PID 1. The default boot stays initramfs; the
-# hand-over is only ever manual and a reboot lands back in the initramfs.
-while :; do
-	if [ -f /run/boot-ubuntu ]; then
-		log "boot-ubuntu: hand-over requested"
-		echo 120 > /sys/class/watchdog/watchdog0/timeout 2>/dev/null
-		mkdir -p /mnt/ubuntu
-		if mount --bind "$ROOT" /mnt/ubuntu; then
-			log "boot-ubuntu: exec systemd (root $ROOT)"
-			exec switch_root /mnt/ubuntu /lib/systemd/systemd
+# main loop below owns the hand-over to the Ubuntu rootfs. Since r52 the
+# hand-over is the DEFAULT: after a short grace window PID 1 binds the
+# Ubuntu rootfs to /mnt/ubuntu, stretches the watchdog grace to 120 s and
+# execs /lib/systemd/systemd as PID 1. The busybox environment stays
+# reachable through three channels:
+#
+#   rescue image (RESCUE=1)   never pivots, by design.
+#   /data/pro5/stay-init.flag persistent switch: plant it from Ubuntu
+#                             (userdata is re-exposed at /data after the
+#                             hand-over) or from the telnet shell, then
+#                             power-cycle — this boot stays in the initramfs.
+#   /run/boot-ubuntu          manual one-shot flag: touch it from the telnet
+#                             shell to pivot immediately, grace ignored.
+#
+# The watchdog feeder above is forked before the pivot and keeps feeding
+# across the exec (it survives as an orphan adopted by systemd), so the
+# probe-time-armed watchdog stays live even while systemd cannot open the
+# device — its own RuntimeWatchdogSec open keeps failing with EBUSY, which
+# is expected and harmless.
+GRACE=30
+T0=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+[ -n "$T0" ] || T0=0
+
+do_pivot() {
+	: > /run/halt-supervisors
+	sleep 1
+	killall telnetd 2>/dev/null
+	killall sshd 2>/dev/null
+	killall udhcpc 2>/dev/null
+	log "hand-over: supervisors halted, ports 22/23 freed for systemd"
+	echo 120 > /sys/class/watchdog/watchdog0/timeout 2>/dev/null
+	mkdir -p /mnt/ubuntu
+	if mount --bind "$ROOT" /mnt/ubuntu; then
+		# Re-expose userdata inside the rootfs: Ubuntu can then plant
+		# /data/pro5/stay-init.flag for a rescue boot, and the clock
+		# anchor stays reachable from both worlds at the same path.
+		mkdir -p "$ROOT/data" 2>/dev/null
+		if mount --bind /data "$ROOT/data" 2>/dev/null; then
+			log "hand-over: userdata re-exposed at /data inside the rootfs"
 		else
-			log "boot-ubuntu: bind mount failed, flag ignored"
-			rm -f /run/boot-ubuntu
+			log "hand-over: could not re-expose /data (non-fatal)"
+		fi
+		log "boot-ubuntu: exec systemd (root $ROOT)"
+		exec switch_root /mnt/ubuntu /lib/systemd/systemd
+	fi
+	log "boot-ubuntu: pivot failed, staying in the initramfs"
+	rm -f /run/boot-ubuntu
+}
+
+while :; do
+	if [ "$RESCUE" = 0 ] && [ -f /run/boot-ubuntu ]; then
+		log "boot-ubuntu: hand-over requested (manual)"
+		do_pivot
+		sleep 5
+	fi
+	if [ "$RESCUE" = 0 ] && [ "$DATA_OK" = 1 ] && [ -e /data/pro5/stay-init.flag ]; then
+		log "stay-init.flag present: initramfs stays in charge (rescue switch)"
+		sleep 10
+		continue
+	fi
+	if [ "$RESCUE" = 0 ]; then
+		NOW=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+		[ -n "$NOW" ] || NOW="$T0"
+		if [ "$NOW" -ge $((T0 + GRACE)) ]; then
+			log "boot-ubuntu: grace window (${GRACE}s) elapsed, auto hand-over"
+			do_pivot
+			sleep 5
 		fi
 	fi
-	sleep 3
+	sleep 2
 done
