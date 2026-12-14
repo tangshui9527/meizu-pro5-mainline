@@ -117,3 +117,20 @@ Suspected cause: the DHD firmware powers down its PCIe core when idle
 PMU domain gate. Candidate fixes: userspace keep-alive (bgscan / periodic
 scan), locating the firmware iovar that gates PCIe-core idle power, or
 catching the domain gate in the host driver.
+
+### 2026-12-14 late night: full path closed
+
+- Association on 2.4 GHz `yyds` (5 GHz `YYDS` currently rejected by the
+  AP with status 16 after tonight's repeated re-associations; worked
+  earlier, likely AP-side state — retry after a router restart).
+- DHCP lease 192.168.31.229 applied via
+  `/data/ubuntu-root/root/dhcp.sh` (keep this path; initramfs /tmp does
+  not survive reboots). udhcpc's script hook did not apply the lease;
+  invoking the script with the lease env vars manually works — a
+  userspace dhcp hook script should call it explicitly (tech-debt).
+- `ping 192.168.31.1` and `ping 223.5.5.5` (real internet, ttl 53) both
+  0% loss while the keep-alive scan loop runs. The onboard WiFi is now
+  the device's live internet uplink.
+- wpa sched_scan (PNO) fails on some boots ("Failed to initiate sched
+  scan"); regular scans always work. ap_scan=2 or ignoring the warning
+  both fine — tracked as tech-debt.
