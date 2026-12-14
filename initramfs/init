@@ -438,7 +438,25 @@ fi
 log "ready: rescue=$RESCUE, net=$NET_IP, telnet=23, serial=/dev/ttyGS0"
 log "helpers: rescue-enter, rescue-exit, pro5-info, pro5-reboot fastboot"
 
-# PID 1 stays alive. The real work is in the supervisors above.
+# PID 1 stays alive. The real work is in the supervisors above — and the
+# main loop below also watches for the one-shot hand-over flag: when
+# /run/boot-ubuntu exists (touch it from the telnet shell), PID 1 binds the
+# Ubuntu rootfs to /mnt/ubuntu, stretches the watchdog grace to 120 s
+# (systemd's RuntimeWatchdogSec takes over feeding from there) and execs
+# /lib/systemd/systemd as PID 1. The default boot stays initramfs; the
+# hand-over is only ever manual and a reboot lands back in the initramfs.
 while :; do
-	sleep 3600
+	if [ -f /run/boot-ubuntu ]; then
+		log "boot-ubuntu: hand-over requested"
+		echo 120 > /sys/class/watchdog/watchdog0/timeout 2>/dev/null
+		mkdir -p /mnt/ubuntu
+		if mount --bind "$ROOT" /mnt/ubuntu; then
+			log "boot-ubuntu: exec systemd (root $ROOT)"
+			exec switch_root /mnt/ubuntu /lib/systemd/systemd
+		else
+			log "boot-ubuntu: bind mount failed, flag ignored"
+			rm -f /run/boot-ubuntu
+		fi
+	fi
+	sleep 3
 done
