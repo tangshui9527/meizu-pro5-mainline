@@ -211,6 +211,27 @@ else
 	log "no $USERDATA: continuing without the rootfs"
 fi
 
+# Fake RTC: the device has no battery-backed clock, so every boot starts
+# at the epoch and file mtimes from install time are epoch too (726s).
+# /data/pro5/clock.epoch is a marker whose mtime is the last real time
+# the system knew: init sets the clock from it, then re-touches it under
+# the new clock so the anchor self-advances with each boot. Without this,
+# PAM in the chroot screams "account root has password changed in future"
+# (shadow field 20563 > boot day 0) on every ssh auth.
+if [ "$DATA_OK" = 1 ]; then
+	BEST=0
+	for f in /data/pro5/clock.epoch "$ROOT/var/lib/dpkg/status" \
+		"$ROOT/var/log/lastlog"; do
+		T=$(stat -c %Y "$f" 2>/dev/null)
+		[ -n "$T" ] && [ "$T" -gt "$BEST" ] && BEST=$T
+	done
+	if [ "$BEST" -gt 1000000000 ]; then
+		date -s "@$BEST" >/dev/null 2>&1
+		touch /data/pro5/clock.epoch 2>/dev/null
+		log "clock: set from clock.epoch anchor (epoch $BEST)"
+	fi
+fi
+
 # Publish which mode this is, for scripts and for the shell prompt. /run is
 # a small tmpfs, so this can never go stale across a power cycle; the
 # persistent record is the boot.log on userdata below.

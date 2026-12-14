@@ -150,3 +150,21 @@ ethernet dst, yet they were silently dropped before ip_rcv (PACKET_OTHERHOST
 drop at ip_rcv_core, before the InReceives counter — ICMP/Ip counters did
 not move). Broadcast still worked, so DHCP could even succeed while unicast
  stayed dead. Do not hot-swap the MAC on an associated firmware.
+
+## Fake RTC via clock.epoch anchor (r50)
+
+The phone has no battery-backed clock: every boot starts at the epoch, and
+even the rootfs file mtimes are epoch (dpkg/status = 726s — the chroot was
+installed with a wrong clock). The PAM spam `unix_chkpwd: account root has
+password changed in future` on every ssh auth is the shadow change field
+(20563 days = a 2026 date) sitting ahead of the boot clock (day 0).
+
+r50 sets the clock at boot from `/data/pro5/clock.epoch` — a marker file
+whose mtime holds the last real time the system knew. init picks the MAX
+mtime among the anchor and a few rootfs files, runs `date -s "@$BEST"`, then
+re-touches the anchor so it self-advances. The anchor was seeded by hand
+(2026-12-14 12:43 UTC) after setting the clock via telnet. Busybox `date -s
+"@<epoch>"` verified working on the device.
+
+Note: verify flashed images by size — the image grew from 15900672 (r49) to
+15904768 (r50) bytes and a stale-size read-back comparison fails by design.
