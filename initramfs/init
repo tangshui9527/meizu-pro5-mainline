@@ -374,14 +374,20 @@ fi
 # talks through the kernel log: a missing driver, firmware or AP must never
 # stop the boot or the USB recovery channels above.
 #
-# Three supervisors:
+# Two supervisors:
 #   1. PCIe bind + wpa_supplicant   (association)
-#   2. periodic scan keep-alive     (TD-wifi-idle: the BCM43455 firmware
-#      drops its PCIe link after a few idle minutes; a scan every 5 s keeps
-#      it up until the root cause is found)
-#   3. udhcpc                       (one IPv4 lease, retried forever)
+#   2. udhcpc                       (one IPv4 lease, retried forever)
 if [ "$RESCUE" = 0 ] && [ -f "$ROOT/etc/wpa_supplicant.conf" ]; then
 	log "wifi: boot bring-up armed (conf $ROOT/etc/wpa_supplicant.conf)"
+	# switch_root replaces the initramfs root, but devtmpfs survives. Keep the
+	# DHCP callback there so the long-lived initramfs supervisor can still run
+	# it after Ubuntu has become PID 1.
+	if cp /dhcp.sh /dev/pro5-dhcp.sh 2>/dev/null &&
+		cp /bin/busybox /dev/busybox-pro5 2>/dev/null; then
+		chmod 755 /dev/pro5-dhcp.sh /dev/busybox-pro5 2>/dev/null
+	else
+		log "wifi: could not preserve DHCP callback in devtmpfs"
+	fi
 	(
 		echo exynos7420-pcie > /sys/bus/platform/devices/157b0000.pcie/driver_override 2>/dev/null
 		echo 157b0000.pcie > /sys/bus/platform/drivers/exynos7420-pcie/bind 2>/dev/null
@@ -396,14 +402,24 @@ if [ "$RESCUE" = 0 ] && [ -f "$ROOT/etc/wpa_supplicant.conf" ]; then
 			exit 0
 		fi
 		log "wifi: wlan0 appeared after ${i}s"
-		# Factory MAC => the router hands out its static lease (fixed IP).
-		# Must run here: on a fresh bind, before wpa_supplicant ever
-		# brings the interface up. Changing the MAC on an already
-		# associated firmware leaves unicast RX in a broken state.
-		if ifconfig wlan0 hw ether 38:BC:1A:EA:BC:03 2>/dev/null; then
-			log "wifi: factory MAC 38:BC:1A:EA:BC:03 set"
+		# Power save added substantial latency and cut TCP throughput on this
+		# headless, continuously reachable server. Keep the measured policy
+		# across association and avoid relying on an interactive iw command.
+		if chroot "$ROOT" /usr/sbin/iw dev wlan0 set power_save off 2>/dev/null; then
+			log "wifi: power save disabled for headless operation"
 		else
-			log "wifi: factory MAC set FAILED"
+			log "wifi: could not disable power save"
+		fi
+		# Optional per-device address stays in a local, ignored file.
+		# Apply it before association; changing it live breaks unicast RX.
+		WIFI_MAC=$(cat /etc/pro5-wifi-mac 2>/dev/null)
+		if [ -n "$WIFI_MAC" ]; then
+			if printf '%s\n' "$WIFI_MAC" | grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' &&
+				ifconfig wlan0 hw ether "$WIFI_MAC" 2>/dev/null; then
+				log "wifi: local device MAC applied"
+			else
+				log "wifi: local device MAC unavailable or invalid"
+			fi
 		fi
 		while :; do
 			if ! pidof wpa_supplicant >/dev/null 2>&1; then
@@ -415,33 +431,14 @@ if [ "$RESCUE" = 0 ] && [ -f "$ROOT/etc/wpa_supplicant.conf" ]; then
 		done
 	) &
 	(
-		i=0
-		while [ ! -d /sys/class/net/wlan0 ] && [ "$i" -lt 40 ]; do
-			sleep 1
-			i=$((i + 1))
-		done
-		while :; do
-			chroot "$ROOT" /usr/sbin/iw dev wlan0 scan >/dev/null 2>&1
-			sleep 5
-		done
-	) &
-	(
-		i=0
-		while [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" != "1" ] && [ "$i" -lt 90 ]; do
-			sleep 2
-			i=$((i + 1))
-		done
-		while :; do
-			if ifconfig wlan0 2>/dev/null | grep -q 'inet addr:'; then
-				log "wifi: wlan0 has an IPv4 address"
-				break
-			fi
-			if udhcpc -i wlan0 -n -q -t 4 -s "$ROOT/root/dhcp.sh" >/dev/null 2>&1; then
-				continue
-			fi
-			log "wifi: udhcpc retry in 15s"
-			sleep 15
-		done
+		# Enter the final root before switch_root deletes the initramfs shell.
+		# Keep udhcpc in foreground so it also renews the lease.
+		exec chroot "$ROOT" /bin/sh -c '
+			while :; do
+				/dev/busybox-pro5 udhcpc -f -i wlan0 -n -t 4 -s /dev/pro5-dhcp.sh
+				sleep 15
+			done
+		' >/dev/null 2>&1
 	) &
 fi
 
@@ -495,6 +492,11 @@ do_pivot() {
 			log "hand-over: userdata re-exposed at /data inside the rootfs"
 		else
 			log "hand-over: could not re-expose /data (non-fatal)"
+		fi
+		# Only the normal hand-over starts the tested A53s and the sensor.
+		# Recovery and stay-init.flag retain the single-core escape path.
+		if [ -x /bin/pro5-hardware-start ]; then
+			/bin/pro5-hardware-start
 		fi
 		log "boot-ubuntu: exec systemd (root $ROOT)"
 		exec switch_root /mnt/ubuntu /lib/systemd/systemd

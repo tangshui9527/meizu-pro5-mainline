@@ -4,7 +4,7 @@ excluded	include/uapi/linux/netfilter/xt_CONNMARK.h,include/uapi/linux/netfilter
 d4575c3c3424d67db19e57d71144a1c85881bcf07e0145cdd538067666959383  0001-arm64-let-a-built-in-device-tree-replace-the-bootloader-one.patch
 2ff07de6426b7a160075dbee1ffd2bde95011f15debb9f0df2e7792b28dc1c4e  0002-clocksource-arm_arch_timer-read-the-physical-counter-when-firmwar.patch
 65a961863fddb0bc7a1e16e45602e6b350fafcfd448fcfd106b10b41033b75a7  0003-clk-samsung-exynos7-add-the-clock-gates-this-board-needs.patch
-2fb5eaea81b5e04ab07f9c23ceddcdc26d72d06acd88683fb22c87b7913b079f  0004-arm64-dts-exynos-add-the-Meizu-Pro-5-and-its-headless-config.patch
+274ed9df845aa5aec14676ae74678c8acd232264b507ca617246346cd44dd4e5  0004-arm64-dts-exynos-add-the-Meizu-Pro-5-and-its-headless-config.patch
 4b1a20dfc2000b7cd1f62b50134fa4dcc61b52b6eee1b78f068b214645088b75  0005-watchdog-s3c2410-arm-the-watchdog-before-any-known-hang-on-the-pro-5.patch
 82d96f2ce1d3428a872452347f4f748e56a326261136751e3f4ab7d44aa3a8a7  0006-usb-pro5-instrument-the-dwc3-and-phy-probe-path.patch
 7469ab34828a588d5b5cc7e2108804d56f6321afc06a2f3fd55342e8fd89da04  0007-clocksource-exynos-mct-start-the-frc-and-feed-the-delay-loop.patch
@@ -13,5 +13,5 @@ d4575c3c3424d67db19e57d71144a1c85881bcf07e0145cdd538067666959383  0001-arm64-let
 db56c3af903bf3d2216f1e5f0714275a7fed4635b807482555814de72f07915e  0010-ufs-core-skip-host-suspend-during-system-restart.patch
 d74a1fde4ec5222e30309c89a8126cd7f92afb46b2d99113857b2d0a5f3afd8f  0011-power-reset-log-reboot-mode-selection-and-readback.patch
 aecfe91de5446589e2b364a2ec4912f44cb948cd471a19a6a86e1475e5818957  0012-wifi-brcmfmac-add-the-pro5-43455-pcie-endpoint.patch
-7c5beda22117c9457d5b9de8b6f421c8cb1656d13cb817753cb78931aac0b260  0013-thermal-exynos7-add-read-only-board-diagnostics.patch
+d380b34b9506481076aba6ac999ccfde851b96c456251ae559035089bb17220a  0013-thermal-exynos7-add-read-only-board-diagnostics.patch
 53d1133650270c971d410f80f3db09771e2c0adc21806e3c9cf7755947554bd9  0014-dt-bindings-thermal-add-read-only-exynos-mode.patch

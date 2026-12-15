@@ -1,0 +1,41 @@
+#!/bin/sh
+# Normal-boot policy, invoked after USB recovery is ready, before systemd.
+# maxcpus=1 keeps A57 CPUs out of the firmware-dependent boot sequence.
+
+log() {
+	echo "<6>pro5-hardware: $*" > /dev/kmsg 2>/dev/null
+}
+
+if ! tr '\000' '\n' < /sys/firmware/devicetree/base/compatible |
+	grep -qx 'meizu,m86'; then
+	log "unexpected board; keeping boot CPU only"
+	exit 0
+fi
+
+for cpu in 5 6 7; do
+	base=/sys/devices/system/cpu/cpu$cpu
+	if ! tr '\000' '\n' < "$base/of_node/compatible" |
+		grep -qx 'arm,cortex-a53'; then
+		log "cpu$cpu is not the expected A53; skipping"
+		continue
+	fi
+	if [ "$(cat "$base/online" 2>/dev/null)" != 1 ]; then
+		if ! echo 1 > "$base/online"; then
+			log "cpu$cpu online failed"
+		fi
+	fi
+done
+log "online CPUs: $(cat /sys/devices/system/cpu/online)"
+
+# This is a sensor-only zone: trips and IRQs remain masked in the driver.
+driver=/sys/bus/platform/drivers/exynos-tmu
+device=/sys/bus/platform/devices/10060000.tmu
+gate=/sys/module/exynos_thermal/parameters/read_only_probe
+if [ -w "$gate" ] && [ ! -L "$device/driver" ]; then
+	if echo Y > "$gate" && echo 10060000.tmu > "$driver/bind"; then
+		log "TMU temperature interface ready"
+	else
+		echo N > "$gate"
+		log "TMU bind failed; USB and normal boot remain available"
+	fi
+fi

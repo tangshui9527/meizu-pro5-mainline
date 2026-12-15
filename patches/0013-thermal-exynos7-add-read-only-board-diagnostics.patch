@@ -1,5 +1,5 @@
 diff --git a/drivers/thermal/samsung/exynos_tmu.c b/drivers/thermal/samsung/exynos_tmu.c
-index 56717bb50..a8fc7d7cc 100644
+index 56717bb50..2b15b81be 100644
 --- a/drivers/thermal/samsung/exynos_tmu.c
 +++ b/drivers/thermal/samsung/exynos_tmu.c
 @@ -14,6 +14,7 @@
@@ -54,7 +54,7 @@ index 56717bb50..a8fc7d7cc 100644
  
  	void (*tmu_set_low_temp)(struct exynos_tmu_data *data, u8 temp);
  	void (*tmu_set_high_temp)(struct exynos_tmu_data *data, u8 temp);
-@@ -250,6 +267,134 @@ static void sanitize_temp_error(struct exynos_tmu_data *data, u32 trim_info)
+@@ -250,6 +267,149 @@ static void sanitize_temp_error(struct exynos_tmu_data *data, u32 trim_info)
  			EXYNOS_TMU_TEMP_MASK;
  }
  
@@ -157,6 +157,7 @@ index 56717bb50..a8fc7d7cc 100644
 +static int exynos7_tmu_initialize_read_only(struct platform_device *pdev)
 +{
 +	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
++	u32 con;
 +	int ret, stop_ret;
 +
 +	ret = exynos7_tmu_read_only_mask(data, false);
@@ -165,6 +166,20 @@ index 56717bb50..a8fc7d7cc 100644
 +			"Read-only pre-calibration mask failed: %d, status %#x\n",
 +			ret, readl(data->base + EXYNOS_TMU_REG_STATUS));
 +	if (!ret) {
++		/*
++		 * remove() stops the scan at an arbitrary probe. TRIMINFO is
++		 * multiplexed by that scan, so waiting for P0 while CORE_EN is
++		 * clear can never succeed on a subsequent bind. Resume with the
++		 * retained analog settings only after masking trips, all IRQ
++		 * banks and emulation. No sample is exposed until calibration
++		 * has been read, validated and applied below.
++		 */
++		con = readl(data->base + EXYNOS_TMU_REG_CONTROL);
++		if (!(con & BIT(EXYNOS_TMU_CORE_EN_SHIFT))) {
++			con |= BIT(EXYNOS7_PD_DET_EN_SHIFT) |
++			       BIT(EXYNOS_TMU_CORE_EN_SHIFT);
++			writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
++		}
 +		ret = exynos7_tmu_read_only_calibrate(data);
 +		if (ret)
 +			dev_err(&pdev->dev,
@@ -189,7 +204,7 @@ index 56717bb50..a8fc7d7cc 100644
  static int exynos_tmu_initialize(struct platform_device *pdev)
  {
  	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
-@@ -257,21 +402,41 @@ static int exynos_tmu_initialize(struct platform_device *pdev)
+@@ -257,21 +417,41 @@ static int exynos_tmu_initialize(struct platform_device *pdev)
  	int ret = 0;
  
  	mutex_lock(&data->lock);
@@ -239,7 +254,7 @@ index 56717bb50..a8fc7d7cc 100644
  	mutex_unlock(&data->lock);
  
  	return ret;
-@@ -323,16 +488,37 @@ static u32 get_con_reg(struct exynos_tmu_data *data, u32 con)
+@@ -323,16 +503,37 @@ static u32 get_con_reg(struct exynos_tmu_data *data, u32 con)
  	return con;
  }
  
@@ -281,7 +296,7 @@ index 56717bb50..a8fc7d7cc 100644
  }
  
  static void exynos_tmu_update_bit(struct exynos_tmu_data *data, int reg_off,
-@@ -633,6 +819,70 @@ static void exynos7_tmu_control(struct platform_device *pdev, bool on)
+@@ -633,6 +834,70 @@ static void exynos7_tmu_control(struct platform_device *pdev, bool on)
  	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
  }
  
@@ -352,7 +367,7 @@ index 56717bb50..a8fc7d7cc 100644
  static int exynos_get_temp(struct thermal_zone_device *tz, int *temp)
  {
  	struct exynos_tmu_data *data = thermal_zone_device_priv(tz);
-@@ -648,13 +898,24 @@ static int exynos_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -648,13 +913,24 @@ static int exynos_get_temp(struct thermal_zone_device *tz, int *temp)
  		return -EAGAIN;
  
  	mutex_lock(&data->lock);
@@ -381,7 +396,7 @@ index 56717bb50..a8fc7d7cc 100644
  
  	clk_disable(data->clk);
  	mutex_unlock(&data->lock);
-@@ -752,6 +1013,11 @@ static int exynos4412_tmu_read(struct exynos_tmu_data *data)
+@@ -752,6 +1028,11 @@ static int exynos4412_tmu_read(struct exynos_tmu_data *data)
  
  static int exynos7_tmu_read(struct exynos_tmu_data *data)
  {
@@ -393,7 +408,7 @@ index 56717bb50..a8fc7d7cc 100644
  	return readw(data->base + EXYNOS_TMU_REG_CURRENT_TEMP) &
  		EXYNOS7_TMU_TEMP_MASK;
  }
-@@ -1002,18 +1268,39 @@ static const struct thermal_zone_device_ops exynos_sensor_ops = {
+@@ -1002,18 +1283,39 @@ static const struct thermal_zone_device_ops exynos_sensor_ops = {
  	.set_trips = exynos_set_trips,
  };
  
@@ -433,7 +448,7 @@ index 56717bb50..a8fc7d7cc 100644
  
  	/*
  	 * Try enabling the regulator if found
-@@ -1036,6 +1323,11 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+@@ -1036,6 +1338,11 @@ static int exynos_tmu_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
  
@@ -445,7 +460,7 @@ index 56717bb50..a8fc7d7cc 100644
  	data->clk = devm_clk_get(dev, "tmu_apbif");
  	if (IS_ERR(data->clk))
  		return dev_err_probe(dev, PTR_ERR(data->clk), "Failed to get clock\n");
-@@ -1084,6 +1376,24 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+@@ -1084,6 +1391,24 @@ static int exynos_tmu_probe(struct platform_device *pdev)
  		goto err_sclk;
  	}
  
@@ -470,7 +485,7 @@ index 56717bb50..a8fc7d7cc 100644
  	data->tzd = devm_thermal_of_zone_register(dev, 0, data,
  						  &exynos_sensor_ops);
  	if (IS_ERR(data->tzd)) {
-@@ -1105,11 +1415,23 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+@@ -1105,11 +1430,23 @@ static int exynos_tmu_probe(struct platform_device *pdev)
  	if (ret)
  		goto err_sclk;
  
@@ -496,7 +511,7 @@ index 56717bb50..a8fc7d7cc 100644
  err_clk:
  	clk_unprepare(data->clk);
  err_clk_sec:
-@@ -1121,10 +1443,18 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+@@ -1121,10 +1458,18 @@ static int exynos_tmu_probe(struct platform_device *pdev)
  static void exynos_tmu_remove(struct platform_device *pdev)
  {
  	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
@@ -517,7 +532,7 @@ index 56717bb50..a8fc7d7cc 100644
  	clk_unprepare(data->clk);
  	if (!IS_ERR(data->clk_sec))
  		clk_unprepare(data->clk_sec);
-@@ -1133,19 +1463,21 @@ static void exynos_tmu_remove(struct platform_device *pdev)
+@@ -1133,19 +1478,21 @@ static void exynos_tmu_remove(struct platform_device *pdev)
  #ifdef CONFIG_PM_SLEEP
  static int exynos_tmu_suspend(struct device *dev)
  {

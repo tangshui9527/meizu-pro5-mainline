@@ -36,7 +36,7 @@ pivot 动作（`do_pivot`）：
 触发方式：telnet `touch /run/boot-ubuntu` → 3s 轮询命中 → pivot。验收结果：
 
 - PID 1 = systemd；`systemctl is-system-running` 最终 **running**，零 failed 单元。
-- ssh.socket / ssh.service / pro5-keepalive 全部 active；wlan0 保持 192.168.31.5（工厂 MAC 静态租约），USB ECM 172.16.44.1 存活。
+- ssh.socket / ssh.service / pro5-keepalive 全部 active；wlan0 保持 192.0.2.5（工厂 MAC 静态租约），USB ECM 172.16.44.1 存活。
 - systemd 启动总耗时 **3min26s**（kernel 1min55s + userspace 1min31s）。
 
 踩坑与修复（均已固化到 r52）：

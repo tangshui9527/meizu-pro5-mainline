@@ -96,8 +96,8 @@ The current Pro 5 DTS and defconfig contained an earlier, incorrect SDIO assumpt
   clear flags, run FN0 mailbox handling and drain the D2H rings. Without
   it the D2H path dies when the boot-storm handler backlog drains
   (~100k queued threaded-handler instances = a few minutes of grace).
-- Association to `YYDS` (5 GHz, WPA2) and DHCP leases succeed
-  repeatedly: 192.168.31.72/.186/.178/.18 across boots. IPv6 SLAAC even
+- Association to the configured 5 GHz WPA2 access point and DHCP leases succeed
+  repeatedly: 192.0.2.72/.186/.178/.18 across boots. IPv6 SLAAC even
   picks up a global address from the router's RA.
 - Firmware console works; preinit dcmds complete (fw 7.45.71.r8).
 
@@ -130,15 +130,15 @@ catching the domain gate in the host driver.
 
 ### 2026-12-14 late night: full path closed
 
-- Association on 2.4 GHz `yyds` (5 GHz `YYDS` currently rejected by the
+- Association on 2.4 GHz (5 GHz was temporarily rejected by the
   AP with status 16 after tonight's repeated re-associations; worked
   earlier, likely AP-side state — retry after a router restart).
-- DHCP lease 192.168.31.229 applied via
+- DHCP lease 192.0.2.229 applied via
   `/data/ubuntu-root/root/dhcp.sh` (keep this path; initramfs /tmp does
   not survive reboots). udhcpc's script hook did not apply the lease;
   invoking the script with the lease env vars manually works — a
   userspace dhcp hook script should call it explicitly (tech-debt).
-- `ping 192.168.31.1` and `ping 223.5.5.5` (real internet, ttl 53) both
+- `ping 192.0.2.1` and `ping 223.5.5.5` (real internet, ttl 53) both
   0% loss while the keep-alive scan loop runs. The onboard WiFi is now
   the device's live internet uplink.
 - wpa sched_scan (PNO) fails on some boots ("Failed to initiate sched
@@ -147,9 +147,9 @@ catching the domain gate in the host driver.
 
 ## Factory MAC and the fixed IP (2026-12-14, late night)
 
-The original factory WiFi MAC `38:BC:1A:EA:BC:03` is bound to a static DHCP
+The original factory WiFi MAC `[device MAC redacted]` is bound to a static DHCP
 lease on the router: association with that MAC yields the fixed IP
-`192.168.31.5` (a spoofed/random MAC only gets a dynamic lease, e.g.
+`192.0.2.5` (a spoofed/random MAC only gets a dynamic lease, e.g.
 `.229`). r49 therefore sets the factory MAC in init supervisor #1, right
 after wlan0 appears from the PCIe bind and BEFORE wpa_supplicant starts.
 
@@ -182,7 +182,7 @@ Note: verify flashed images by size — the image grew from 15900672 (r49) to
 ## Post-reboot verdict (2026-12-14, r49/r50 boot)
 
 First fully automatic boot succeeded: factory MAC set at fresh bind, fixed
-IP 192.168.31.5 from the router's static lease, clock anchor applied, link
+IP 192.0.2.5 from the router's static lease, clock anchor applied, link
 held for 3+ hours by the 5 s scan keepalive.
 
 End-to-end check with the console pings: internet 10/10 packets received

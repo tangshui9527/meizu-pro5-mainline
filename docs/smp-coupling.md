@@ -2,7 +2,12 @@
 
 > **状态：历史分析，操作步骤已由 2026-12-15 的真机证据修订。** 本文前半部分记录 r57 之前的假设和配置快照；不要按旧 S0–S4 阶梯或旧的合并刷机建议操作。当前单变量验证顺序、TMU 驱动限制和测得的 CPU 映射见 [最新 TMU/SMP 评估](thermal-smp-plan-2026-12-15.md)。
 
-2026-12-15 当前运行 r66（7.3.8+3492db4-dirty），启动仍带 `maxcpus=1`；
+2026-12-16 更新：r66 的 CPU0/5/6/7 已在线完成短时 CPU 对照；相同总工作量
+提速 3.63×，三轮聚合吞吐提升 4.09×。测试后四核仍在线且 Wi-Fi/UFS/systemd
+健康。TMU 不可用，长期 SMP 和默认四核启动尚未验收。详见
+[四核基准](smp-benchmark-2026-12-16.md)。以下保留前日历史记录。
+
+2026-12-15 当时运行 r66（7.3.8+3492db4-dirty），启动仍带 `maxcpus=1`；
 CPU0 online，其他 CPU offline。r66 只把架构计时器时钟源的读取改为 CNTPCT，
 arm64 clockevent 保留原有虚拟定时器路径。镜像 `out/pro5-timer-cntpct-source-r66.img`，
 17,170,432 B，SHA-256 `2965a3fc4e8f078655481f6a1e49a0da9a8aebeb6a64bbc7e55ee2c6417ee3e3`，

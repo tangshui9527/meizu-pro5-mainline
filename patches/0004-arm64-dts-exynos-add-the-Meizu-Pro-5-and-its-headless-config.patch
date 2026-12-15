@@ -12,7 +12,7 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..105ce2656
+index 000000000..03a0014dc
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 @@ -0,0 +1,306 @@
@@ -57,7 +57,7 @@ index 000000000..105ce2656
 +		 */
 +		/* TD-33: PCIe stays on INTx via interrupt-map; the MSI path
 +		 * cold-resets the board during link training. ASPM still off. */
-+		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 console=tty0 systemd.log_target=kmsg ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi pcie_aspm=off";
++		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 console=tty0 systemd.log_target=kmsg systemd.mask=pro5-keepalive.service ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi pcie_aspm=off";
 +	};
 +
 +	memory@40000000 {
