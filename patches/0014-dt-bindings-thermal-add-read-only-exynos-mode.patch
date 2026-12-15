@@ -1,0 +1,36 @@
+diff --git a/Documentation/devicetree/bindings/thermal/samsung,exynos-thermal.yaml b/Documentation/devicetree/bindings/thermal/samsung,exynos-thermal.yaml
+index 3f333db72..41e42771c 100644
+--- a/Documentation/devicetree/bindings/thermal/samsung,exynos-thermal.yaml
++++ b/Documentation/devicetree/bindings/thermal/samsung,exynos-thermal.yaml
+@@ -67,6 +67,15 @@ properties:
+   vtmu-supply:
+     description: The regulator node supplying voltage to TMU.
+ 
++  samsung,read-only:
++    type: boolean
++    description: |
++      Register an Exynos7 TMU as a diagnostic temperature source without
++      thermal trips or interrupt handling. Threshold interrupts, hardware
++      trip enable and temperature emulation are disabled by the driver.
++      This mode is intended for board bring-up and does not provide thermal
++      protection.
++
+ required:
+   - compatible
+   - clocks
+@@ -120,6 +129,15 @@ allOf:
+           minItems: 1
+           maxItems: 1
+ 
++  - if:
++      required:
++        - samsung,read-only
++    then:
++      properties:
++        compatible:
++          contains:
++            const: samsung,exynos7-tmu
++
+   - if:
+       properties:
+         compatible:

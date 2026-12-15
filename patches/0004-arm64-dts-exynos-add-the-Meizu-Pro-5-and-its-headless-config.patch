@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..8041422de
+index 000000000..3db641419
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,310 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -204,13 +204,17 @@ index 000000000..8041422de
 +};
 +
 +/*
-+ * Left disabled until the TMU has been shown to read sensibly on this board:
-+ * a bogus reading would trip the 115 C critical threshold and power the
-+ * board off. There is no battery thermistor zone in exynos7.dtsi, so nothing
-+ * here depends on a battery being present.
++ * Diagnostic-only TMU0: ignore the SoC's inherited trips, disable hardware
++ * trip/interrupts and expose only temperature reads. Keep maxcpus=1 until
++ * the sensor and its relation to A53 load have been measured (TD-10).
 + */
 +&tmuctrl_0 {
-+	status = "disabled";
++	samsung,read-only;
++	status = "okay";
++};
++
++&atlas_thermal {
++	/delete-node/ trips;
 +};
 +
 +&watchdog {
@@ -324,10 +328,10 @@ index 000000000..8041422de
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..085aff9c6
+index 000000000..eeeaaa500
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,206 @@
 +# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
 +#
 +# The kernel and the BusyBox initramfs are packed into a boot image whose
@@ -348,6 +352,7 @@ index 000000000..085aff9c6
 +CONFIG_RD_GZIP=y
 +CONFIG_SMP=y
 +CONFIG_NR_CPUS=8
++# CONFIG_HOTPLUG_CPU is not set
 +
 +# Platform. CONFIG_EFI must stay off: with a built-in device tree the blob
 +# from the bootloader is replaced, and that is the one the EFI stub edits.
@@ -372,7 +377,10 @@ index 000000000..085aff9c6
 +CONFIG_PINCTRL_EXYNOS_ARM64=y
 +CONFIG_MFD_SYSCON=y
 +CONFIG_EXYNOS_PM_DOMAINS=y
-+# CONFIG_EXYNOS_THERMAL is not set
++CONFIG_THERMAL=y
++CONFIG_THERMAL_OF=y
++CONFIG_EXYNOS_THERMAL=y
++# CONFIG_THERMAL_EMULATION is not set
 +
 +# The other Exynos drivers that default to on have no use here
 +# CONFIG_EXYNOS_AUDSS_CLK_CON is not set

@@ -23,6 +23,8 @@ CHECKS = [
     ("dwc3 core", r'usb@0 \{.*?\};'),
     ("usbdrd glue", r'usb@15400000 \{.*?\};'),
     ("tmu", r'tmu@10060000 \{.*?\};'),
+    ("tmu read-only", r'tmu@10060000 \{[^}]*samsung,read-only;[^}]*status = "okay";'),
+    ("single-core boot", r'bootargs = "[^"\n]*\bmaxcpus=1\b[^"\n]*";'),
     ("ufs", r'ufs@15570000 \{.*?status = "[a-z]+";'),
     ("pcie1 compatible", r'pcie@157b0000 \{[^}]*compatible = "samsung,exynos7420-pcie";'),
     ("pcie1 resources", r'pcie@157b0000 \{[^}]*reg-names = "dbi", "elbi", "phy", "block", "cmu", "phy_pcs", "config";'),
@@ -66,12 +68,22 @@ def check_pcie_pmu(dts):
     return True
 
 
+def check_tmu_zone_has_no_trips(dts):
+    zone = re.search(r'cluster0-thermal\s*\{([^{}]*)\}', dts, re.S)
+    if not zone or "thermal-sensors" not in zone[1] or "trips" in zone[1]:
+        print("TMU thermal zone must exist without inherited trips")
+        return False
+    print("TMU thermal zone has no trips")
+    return True
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     dts = subprocess.run(["dtc", "-I", "dtb", "-O", "dts", sys.argv[1]],
                          capture_output=True, text=True, check=True).stdout
     failed = not check_pcie_pmu(dts)
+    failed |= not check_tmu_zone_has_no_trips(dts)
     for title, pat in CHECKS:
         m = re.search(pat, dts, re.S)
         if not m:

@@ -1,0 +1,548 @@
+diff --git a/drivers/thermal/samsung/exynos_tmu.c b/drivers/thermal/samsung/exynos_tmu.c
+index 56717bb50..a8fc7d7cc 100644
+--- a/drivers/thermal/samsung/exynos_tmu.c
++++ b/drivers/thermal/samsung/exynos_tmu.c
+@@ -14,6 +14,7 @@
+ #include <linux/clk.h>
+ #include <linux/io.h>
+ #include <linux/interrupt.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+@@ -109,6 +110,15 @@
+ #define EXYNOS7_TMU_REG_INTEN			0x110
+ #define EXYNOS7_TMU_REG_INTPEND			0x118
+ #define EXYNOS7_TMU_REG_EMUL_CON		0x160
++#define EXYNOS7_TMU_INT_BANK_COUNT		5
++#define EXYNOS7_TMU_INT_BANK_STRIDE		0x10
++#define EXYNOS7_TMU_STATUS_VALID_P0		BIT(12)
++#define EXYNOS7_TMU_STATUS_PROBE_SHIFT		8
++#define EXYNOS7_TMU_STATUS_PROBE_MASK		0x7
++#define EXYNOS7_TMU_STATUS_READY		BIT(0)
++#define EXYNOS7_TMU_TRIM_CALIB_SEL		BIT(23)
++#define EXYNOS7_TMU_TRIM_VREF_SHIFT		18
++#define EXYNOS7_TMU_TRIM_VREF_MASK		0x1f
+ 
+ #define EXYNOS7_TMU_TEMP_MASK			0x1ff
+ #define EXYNOS7_PD_DET_EN_SHIFT			23
+@@ -123,6 +133,11 @@
+ 
+ #define MCELSIUS	1000
+ 
++/* Permit the first diagnostic probe only after USB/SSH recovery is ready. */
++static bool read_only_probe;
++module_param(read_only_probe, bool, 0600);
++MODULE_PARM_DESC(read_only_probe, "Allow manual binding of the Pro 5 TMU diagnostic sensor");
++
+ enum soc_type {
+ 	SOC_ARCH_EXYNOS3250 = 1,
+ 	SOC_ARCH_EXYNOS4210,
+@@ -159,6 +174,7 @@ enum soc_type {
+  *	0 < reference_voltage <= 31
+  * @tzd: pointer to thermal_zone_device structure
+  * @enabled: current status of TMU device
++ * @read_only: Exynos7 diagnostic mode with no trips, IRQs or emulation
+  * @tmu_set_low_temp: SoC specific method to set trip (falling threshold)
+  * @tmu_set_high_temp: SoC specific method to set trip (rising threshold)
+  * @tmu_set_crit_temp: SoC specific method to set critical temperature
+@@ -186,6 +202,7 @@ struct exynos_tmu_data {
+ 	u8 reference_voltage;
+ 	struct thermal_zone_device *tzd;
+ 	bool enabled;
++	bool read_only;
+ 
+ 	void (*tmu_set_low_temp)(struct exynos_tmu_data *data, u8 temp);
+ 	void (*tmu_set_high_temp)(struct exynos_tmu_data *data, u8 temp);
+@@ -250,6 +267,134 @@ static void sanitize_temp_error(struct exynos_tmu_data *data, u32 trim_info)
+ 			EXYNOS_TMU_TEMP_MASK;
+ }
+ 
++/* The Exynos7420 vendor driver describes five banks, at 0x110..0x150. */
++static int exynos7_tmu_read_only_mask(struct exynos_tmu_data *data,
++				      bool stop_core)
++{
++	u32 con, pending, emul, status;
++	unsigned int i;
++	int ret = 0, err;
++
++	con = readl(data->base + EXYNOS_TMU_REG_CONTROL);
++	con &= ~BIT(EXYNOS_TMU_THERM_TRIP_EN_SHIFT);
++	if (stop_core)
++		con &= ~BIT(EXYNOS_TMU_CORE_EN_SHIFT);
++	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
++
++	if (stop_core) {
++		err = readl_poll_timeout(data->base + EXYNOS_TMU_REG_STATUS,
++					 status, status & EXYNOS7_TMU_STATUS_READY,
++					 100, 20000);
++		if (err)
++			ret = err;
++	}
++
++	for (i = 0; i < EXYNOS7_TMU_INT_BANK_COUNT; i++) {
++		unsigned int offset = i * EXYNOS7_TMU_INT_BANK_STRIDE;
++
++		writel(0, data->base + EXYNOS7_TMU_REG_INTEN + offset);
++		pending = readl(data->base + EXYNOS7_TMU_REG_INTPEND + offset);
++		writel(pending, data->base + EXYNOS7_TMU_REG_INTPEND + offset);
++		if (readl(data->base + EXYNOS7_TMU_REG_INTEN + offset) && !ret)
++			ret = -EIO;
++	}
++
++	emul = readl(data->base + EXYNOS7_TMU_REG_EMUL_CON);
++	emul &= ~EXYNOS_EMUL_ENABLE;
++	writel(emul, data->base + EXYNOS7_TMU_REG_EMUL_CON);
++	if (((readl(data->base + EXYNOS_TMU_REG_CONTROL) &
++	      BIT(EXYNOS_TMU_THERM_TRIP_EN_SHIFT)) ||
++	     (readl(data->base + EXYNOS7_TMU_REG_EMUL_CON) &
++	      EXYNOS_EMUL_ENABLE)) && !ret)
++		ret = -EIO;
++	if (stop_core &&
++	    (readl(data->base + EXYNOS_TMU_REG_CONTROL) &
++	     BIT(EXYNOS_TMU_CORE_EN_SHIFT))) {
++		if (!ret)
++			ret = -EIO;
++	}
++
++	return ret;
++}
++
++/* Read only a stable, nonzero Exynos7420 trim record; never invent defaults. */
++static int exynos7_tmu_read_only_calibrate(struct exynos_tmu_data *data)
++{
++	u32 status, trim_info = 0;
++	bool saw_p0 = false;
++	unsigned int i;
++
++	for (i = 0; i < 20; i++) {
++		status = readl(data->base + EXYNOS_TMU_REG_STATUS);
++		if (((status >> EXYNOS7_TMU_STATUS_PROBE_SHIFT) &
++		     EXYNOS7_TMU_STATUS_PROBE_MASK) == 0) {
++			saw_p0 = true;
++			trim_info = readl(data->base + EXYNOS_TMU_REG_TRIMINFO);
++			status = readl(data->base + EXYNOS_TMU_REG_STATUS);
++			if (trim_info &&
++			    ((status >> EXYNOS7_TMU_STATUS_PROBE_SHIFT) &
++			     EXYNOS7_TMU_STATUS_PROBE_MASK) == 0)
++				break;
++		}
++		usleep_range(1000, 1500);
++	}
++
++	if (i == 20)
++		return saw_p0 ? -ENODATA : -ETIMEDOUT;
++
++	data->cal_type = (trim_info & EXYNOS7_TMU_TRIM_CALIB_SEL) ?
++		TYPE_TWO_POINT_TRIMMING : TYPE_ONE_POINT_TRIMMING;
++	data->temp_error1 = trim_info & EXYNOS7_TMU_TEMP_MASK;
++	data->temp_error2 = (trim_info >> 9) & EXYNOS7_TMU_TEMP_MASK;
++
++	if (data->temp_error1 < data->min_efuse_value ||
++	    data->temp_error1 > data->max_efuse_value)
++		return -EINVAL;
++	if (data->cal_type == TYPE_TWO_POINT_TRIMMING &&
++	    data->temp_error2 <= data->temp_error1)
++		return -EINVAL;
++
++	/* TMU0 is the Exynos7420 big-cluster instance in this board DTS. */
++	status = (trim_info >> EXYNOS7_TMU_TRIM_VREF_SHIFT) &
++		EXYNOS7_TMU_TRIM_VREF_MASK;
++	if (status)
++		data->reference_voltage = status;
++
++	return 0;
++}
++
++static int exynos7_tmu_initialize_read_only(struct platform_device *pdev)
++{
++	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
++	int ret, stop_ret;
++
++	ret = exynos7_tmu_read_only_mask(data, false);
++	if (ret)
++		dev_err(&pdev->dev,
++			"Read-only pre-calibration mask failed: %d, status %#x\n",
++			ret, readl(data->base + EXYNOS_TMU_REG_STATUS));
++	if (!ret) {
++		ret = exynos7_tmu_read_only_calibrate(data);
++		if (ret)
++			dev_err(&pdev->dev,
++				"Read-only trim probe failed: %d, status %#x\n",
++				ret, readl(data->base + EXYNOS_TMU_REG_STATUS));
++	}
++	stop_ret = exynos7_tmu_read_only_mask(data, true);
++	if (stop_ret)
++		dev_err(&pdev->dev,
++			"Read-only idle stop failed: %d, status %#x, control flags %#x\n",
++			stop_ret, readl(data->base + EXYNOS_TMU_REG_STATUS),
++			readl(data->base + EXYNOS_TMU_REG_CONTROL) &
++			(BIT(EXYNOS_TMU_CORE_EN_SHIFT) |
++			 BIT(EXYNOS_TMU_THERM_TRIP_EN_SHIFT) |
++			 BIT(EXYNOS7_PD_DET_EN_SHIFT)));
++	if (!ret)
++		ret = stop_ret;
++
++	return ret;
++}
++
+ static int exynos_tmu_initialize(struct platform_device *pdev)
+ {
+ 	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
+@@ -257,21 +402,41 @@ static int exynos_tmu_initialize(struct platform_device *pdev)
+ 	int ret = 0;
+ 
+ 	mutex_lock(&data->lock);
+-	clk_enable(data->clk);
+-	if (!IS_ERR(data->clk_sec))
+-		clk_enable(data->clk_sec);
++	ret = clk_enable(data->clk);
++	if (ret)
++		goto unlock;
++	if (!IS_ERR(data->clk_sec)) {
++		ret = clk_enable(data->clk_sec);
++		if (ret)
++			goto disable_clk;
++	}
+ 
+-	status = readb(data->base + EXYNOS_TMU_REG_STATUS);
+-	if (!status) {
+-		ret = -EBUSY;
++	if (data->read_only) {
++		ret = exynos7_tmu_initialize_read_only(pdev);
++		if (ret) {
++			dev_err(&pdev->dev,
++				"Read-only TMU setup rejected calibration or idle state: %d\n",
++				ret);
++			goto out;
++		}
++		dev_info(&pdev->dev, "TMU trim calibration accepted (%s point)\n",
++			 data->cal_type == TYPE_TWO_POINT_TRIMMING ? "two" : "one");
+ 	} else {
+-		data->tmu_initialize(pdev);
+-		data->tmu_clear_irqs(data);
++		status = readb(data->base + EXYNOS_TMU_REG_STATUS);
++		if (!status) {
++			ret = -EBUSY;
++		} else {
++			data->tmu_initialize(pdev);
++			data->tmu_clear_irqs(data);
++		}
+ 	}
+ 
++out:
+ 	if (!IS_ERR(data->clk_sec))
+ 		clk_disable(data->clk_sec);
++disable_clk:
+ 	clk_disable(data->clk);
++unlock:
+ 	mutex_unlock(&data->lock);
+ 
+ 	return ret;
+@@ -323,16 +488,37 @@ static u32 get_con_reg(struct exynos_tmu_data *data, u32 con)
+ 	return con;
+ }
+ 
+-static void exynos_tmu_control(struct platform_device *pdev, bool on)
++static int exynos7_tmu_start_read_only(struct platform_device *pdev);
++
++static int exynos_tmu_control(struct platform_device *pdev, bool on)
+ {
+ 	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
++	int ret = 0;
+ 
+ 	mutex_lock(&data->lock);
+-	clk_enable(data->clk);
+-	data->tmu_control(pdev, on);
+-	data->enabled = on;
++	ret = clk_enable(data->clk);
++	if (ret) {
++		data->enabled = false;
++		goto unlock;
++	}
++	if (data->read_only) {
++		if (on)
++			ret = exynos7_tmu_start_read_only(pdev);
++		else
++			ret = exynos7_tmu_read_only_mask(data, true);
++	} else {
++		data->tmu_control(pdev, on);
++	}
++	data->enabled = on && !ret;
+ 	clk_disable(data->clk);
++
++unlock:
+ 	mutex_unlock(&data->lock);
++
++	if (ret)
++		dev_warn(&pdev->dev, "TMU control failed: %d\n", ret);
++
++	return ret;
+ }
+ 
+ static void exynos_tmu_update_bit(struct exynos_tmu_data *data, int reg_off,
+@@ -633,6 +819,70 @@ static void exynos7_tmu_control(struct platform_device *pdev, bool on)
+ 	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
+ }
+ 
++/* Configure gain/VREF with CORE_EN clear, then start and verify P0. */
++static int exynos7_tmu_start_read_only(struct platform_device *pdev)
++{
++	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
++	unsigned int status, con;
++	int ret, stop_ret;
++
++	ret = exynos7_tmu_read_only_mask(data, true);
++	if (ret) {
++		dev_err(&pdev->dev,
++			"Read-only pre-start stop check failed: %d, status %#x\n",
++			ret, readl(data->base + EXYNOS_TMU_REG_STATUS));
++		return ret;
++	}
++
++	con = readl(data->base + EXYNOS_TMU_REG_CONTROL);
++	con = get_con_reg(data, con);
++	con &= ~(BIT(EXYNOS_TMU_CORE_EN_SHIFT) |
++		 BIT(EXYNOS_TMU_THERM_TRIP_EN_SHIFT));
++	con |= BIT(EXYNOS7_PD_DET_EN_SHIFT);
++	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
++
++	con = readl(data->base + EXYNOS_TMU_REG_CONTROL);
++	if (con & (BIT(EXYNOS_TMU_CORE_EN_SHIFT) |
++		   BIT(EXYNOS_TMU_THERM_TRIP_EN_SHIFT))) {
++		ret = -EIO;
++		goto stop;
++	}
++
++	con |= BIT(EXYNOS_TMU_CORE_EN_SHIFT);
++	con &= ~BIT(EXYNOS_TMU_THERM_TRIP_EN_SHIFT);
++	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
++	con &= ~BIT(EXYNOS_TMU_CORE_EN_SHIFT);
++	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
++
++	ret = readl_poll_timeout(data->base + EXYNOS_TMU_REG_STATUS,
++				 status, status & EXYNOS7_TMU_STATUS_READY,
++				 100, 20000);
++	if (ret) {
++		dev_err(&pdev->dev,
++			"TMU self-test READY timeout: status %#x\n", status);
++		goto stop;
++	}
++
++	con |= BIT(EXYNOS_TMU_CORE_EN_SHIFT);
++	writel(con, data->base + EXYNOS_TMU_REG_CONTROL);
++
++	ret = readl_poll_timeout(data->base + EXYNOS_TMU_REG_STATUS,
++				 status, status & EXYNOS7_TMU_STATUS_VALID_P0,
++				 100, 20000);
++	if (!ret)
++		return 0;
++	dev_err(&pdev->dev,
++		"TMU P0 sample-valid timeout: status %#x, current %#x\n",
++		status, readl(data->base + EXYNOS_TMU_REG_CURRENT_TEMP));
++
++stop:
++	stop_ret = exynos7_tmu_read_only_mask(data, true);
++	if (stop_ret)
++		dev_warn(&pdev->dev, "Read-only TMU stop failed: %d\n", stop_ret);
++
++	return ret;
++}
++
+ static int exynos_get_temp(struct thermal_zone_device *tz, int *temp)
+ {
+ 	struct exynos_tmu_data *data = thermal_zone_device_priv(tz);
+@@ -648,13 +898,24 @@ static int exynos_get_temp(struct thermal_zone_device *tz, int *temp)
+ 		return -EAGAIN;
+ 
+ 	mutex_lock(&data->lock);
+-	clk_enable(data->clk);
++	ret = clk_enable(data->clk);
++	if (ret) {
++		mutex_unlock(&data->lock);
++		return ret;
++	}
+ 
+ 	value = data->tmu_read(data);
+-	if (value < 0)
++	if (value < 0) {
+ 		ret = value;
+-	else
+-		*temp = code_to_temp(data, value) * MCELSIUS;
++	} else {
++		int temperature = code_to_temp(data, value);
++
++		/* Do not turn invalid codes into plausible, clamped readings. */
++		if (data->read_only && (temperature < 15 || temperature > 125))
++			ret = -ENODATA;
++		else
++			*temp = temperature * MCELSIUS;
++	}
+ 
+ 	clk_disable(data->clk);
+ 	mutex_unlock(&data->lock);
+@@ -752,6 +1013,11 @@ static int exynos4412_tmu_read(struct exynos_tmu_data *data)
+ 
+ static int exynos7_tmu_read(struct exynos_tmu_data *data)
+ {
++	if (data->read_only &&
++	    !(readl(data->base + EXYNOS_TMU_REG_STATUS) &
++	      EXYNOS7_TMU_STATUS_VALID_P0))
++		return -ENODATA;
++
+ 	return readw(data->base + EXYNOS_TMU_REG_CURRENT_TEMP) &
+ 		EXYNOS7_TMU_TEMP_MASK;
+ }
+@@ -1002,18 +1268,39 @@ static const struct thermal_zone_device_ops exynos_sensor_ops = {
+ 	.set_trips = exynos_set_trips,
+ };
+ 
++/* No userspace operation in this zone can change TMU hardware state. */
++static const struct thermal_zone_device_ops exynos_read_only_sensor_ops = {
++	.get_temp = exynos_get_temp,
++};
++
++static struct thermal_zone_device *
++exynos_tmu_register_read_only_zone(struct exynos_tmu_data *data)
++{
++	return thermal_tripless_zone_device_register("pro5-tmu0", data,
++						     &exynos_read_only_sensor_ops,
++						     NULL);
++}
++
+ static int exynos_tmu_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct exynos_tmu_data *data;
+ 	int ret;
+ 
++	if (of_property_read_bool(dev->of_node, "samsung,read-only")) {
++		if (!of_machine_is_compatible("meizu,m86"))
++			return -EINVAL;
++		if (!read_only_probe)
++			return -ENODEV;
++	}
++
+ 	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+ 	if (!data)
+ 		return -ENOMEM;
+ 
+ 	platform_set_drvdata(pdev, data);
+ 	mutex_init(&data->lock);
++	data->read_only = of_property_read_bool(dev->of_node, "samsung,read-only");
+ 
+ 	/*
+ 	 * Try enabling the regulator if found
+@@ -1036,6 +1323,11 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	if (data->read_only && data->soc != SOC_ARCH_EXYNOS7) {
++		dev_err(dev, "read-only diagnostic mode is only supported on Exynos7\n");
++		return -EINVAL;
++	}
++
+ 	data->clk = devm_clk_get(dev, "tmu_apbif");
+ 	if (IS_ERR(data->clk))
+ 		return dev_err_probe(dev, PTR_ERR(data->clk), "Failed to get clock\n");
+@@ -1084,6 +1376,24 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+ 		goto err_sclk;
+ 	}
+ 
++	if (data->read_only) {
++		ret = exynos_tmu_control(pdev, true);
++		if (ret)
++			goto err_sclk;
++
++		data->tzd = exynos_tmu_register_read_only_zone(data);
++		if (IS_ERR(data->tzd)) {
++			ret = PTR_ERR(data->tzd);
++			data->tzd = NULL;
++			dev_err(dev, "Failed to register read-only sensor: %d\n", ret);
++			goto err_sclk;
++		}
++
++		/* Keep core monitoring disabled; sysfs temp still calls get_temp. */
++		dev_info(dev, "TMU enabled in read-only diagnostic mode\n");
++		return 0;
++	}
++
+ 	data->tzd = devm_thermal_of_zone_register(dev, 0, data,
+ 						  &exynos_sensor_ops);
+ 	if (IS_ERR(data->tzd)) {
+@@ -1105,11 +1415,23 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_sclk;
+ 
+-	exynos_tmu_control(pdev, true);
++	ret = exynos_tmu_control(pdev, true);
++	if (ret)
++		goto err_sclk;
+ 	return 0;
+ 
+ err_sclk:
+-	clk_disable_unprepare(data->sclk);
++	if (data->read_only) {
++		int stop_ret = exynos_tmu_control(pdev, false);
++
++		if (stop_ret)
++			dev_err(dev,
++				"Could not confirm TMU stopped; keeping sensor clock enabled\n");
++		else
++			clk_disable_unprepare(data->sclk);
++	} else {
++		clk_disable_unprepare(data->sclk);
++	}
+ err_clk:
+ 	clk_unprepare(data->clk);
+ err_clk_sec:
+@@ -1121,10 +1443,18 @@ static int exynos_tmu_probe(struct platform_device *pdev)
+ static void exynos_tmu_remove(struct platform_device *pdev)
+ {
+ 	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
++	int ret;
++
++	if (data->read_only)
++		thermal_zone_device_unregister(data->tzd);
+ 
+-	exynos_tmu_control(pdev, false);
++	ret = exynos_tmu_control(pdev, false);
+ 
+-	clk_disable_unprepare(data->sclk);
++	if (!data->read_only || !ret)
++		clk_disable_unprepare(data->sclk);
++	else
++		dev_err(&pdev->dev,
++			"Could not confirm TMU stopped; keeping sensor clock enabled\n");
+ 	clk_unprepare(data->clk);
+ 	if (!IS_ERR(data->clk_sec))
+ 		clk_unprepare(data->clk_sec);
+@@ -1133,19 +1463,21 @@ static void exynos_tmu_remove(struct platform_device *pdev)
+ #ifdef CONFIG_PM_SLEEP
+ static int exynos_tmu_suspend(struct device *dev)
+ {
+-	exynos_tmu_control(to_platform_device(dev), false);
+-
+-	return 0;
++	return exynos_tmu_control(to_platform_device(dev), false);
+ }
+ 
+ static int exynos_tmu_resume(struct device *dev)
+ {
+ 	struct platform_device *pdev = to_platform_device(dev);
++	struct exynos_tmu_data *data = platform_get_drvdata(pdev);
++	int ret;
+ 
+-	exynos_tmu_initialize(pdev);
+-	exynos_tmu_control(pdev, true);
+-
+-	return 0;
++	if (!data->read_only) {
++		ret = exynos_tmu_initialize(pdev);
++		if (ret)
++			return ret;
++	}
++	return exynos_tmu_control(pdev, true);
+ }
+ 
+ static SIMPLE_DEV_PM_OPS(exynos_tmu_pm,

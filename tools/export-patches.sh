@@ -63,13 +63,17 @@ emit 0011-power-reset-log-reboot-mode-selection-and-readback.patch \
 	drivers/power/reset/reboot-mode.c drivers/power/reset/syscon-reboot-mode.c
 emit 0012-wifi-brcmfmac-add-the-pro5-43455-pcie-endpoint.patch \
 	drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+emit 0013-thermal-exynos7-add-read-only-board-diagnostics.patch \
+	drivers/thermal/samsung/exynos_tmu.c
+emit 0014-dt-bindings-thermal-add-read-only-exynos-mode.patch \
+	Documentation/devicetree/bindings/thermal/samsung,exynos-thermal.yaml
 
 BASE=$(cd "$TREE" && git rev-parse HEAD)
 COVERED=$(for f in "$OUT"/0*.patch; do grep '^diff --git ' "$f"; done |
 	sed -E 's#^diff --git a/(.*) b/.*#\1#' | sort -u)
 {
 	printf 'base_commit\t%s\n' "$BASE"
-	printf 'covered\t%s\n' "$(echo $COVERED | tr ' ' ',')"
+	printf 'covered\t%s\n' "$(printf '%s\n' "$COVERED" | paste -sd ';' -)"
 	printf 'excluded\t%s\n' "$(echo $CASE_COLLISIONS | tr ' ' ',')"
 	( cd "$OUT" && shasum -a 256 0*.patch )
 } > "$OUT/MANIFEST.tsv"
