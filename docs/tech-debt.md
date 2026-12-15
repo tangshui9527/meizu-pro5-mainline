@@ -48,7 +48,7 @@
 
 | TD-37 | defconfig 仍有六项服务器配置未落实 | 已知配置差异 | r55 的 Kconfig 展开未保留 CGROUP_BLKIO、CGROUP_BPF、IP_NF_FILTER、IP_NF_NAT、IP_NF_TARGET_MASQUERADE、IP_NF_MANGLE；本轮未把服务器功能变更混入重启修复 | 对照本地 Kconfig 核查名称与依赖，以独立候选验证实际 cgroup 和容器网络能力，再使 check-kconfig.sh 全部通过 | 待还清（2026-12-15，r55） |
 | TD-38 | initramfs 喂狗进程在 switch_root 后继续运行，systemd 无法接管 watchdog | 临时实现 | r55 仍沿用 r52 的孤儿喂狗循环；能防内核停止调度，不能检测 PID 1 自身阻塞，systemd RuntimeWatchdogSec 受 EBUSY 影响 | 独立验证看门狗 fd 移交、systemd 接管和故障复位，保留 initramfs 救援模式的喂狗能力 | 待还清（交接 D7） |
-| TD-39 | PCIe Wi-Fi 仍依赖驱动轮询及周期 scan 保活 | 临时规避 | r55 的 initramfs 与 Ubuntu pro5-keepalive.service 都保留 5 秒扫描，Wi-Fi 本轮可用；unit 转义已修，但空闲掉链与中断路径根因未还清 | 独立定位中断及省电问题，撤除重复保活后通过空闲、负载和重启回归；详见 [Wi-Fi 记录](wifi-pcie.md) | 待还清（交接 D9） |
+| TD-39 | PCIe Wi-Fi 仍依赖驱动轮询及周期 scan 保活 | 临时规避 | r55 后续发生 Oops；r57 修复轮询与 IRQ 消费并发、reset 未停轮询和 work 初始化时机，恢复双通道 SSH 并通过短时负载；尚无强制 reset 注入与长时稳定性证据。详见 [Wi-Fi 修复记录](wifi-recovery-2026-12-15.md) | 验证固件故障恢复，独立定位中断及省电问题，撤除重复保活后通过空闲、负载和重启回归 | 待还清（2026-12-15，r57） |
 
 ## 登记规则
 

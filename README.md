@@ -2,15 +2,16 @@
 
 把 **魅族 Pro 5（Meizu Pro 5 / `m86` / M576 / 三星 Exynos 7420）** 移植到 **上游主线 Linux（`v7.3.8`）**，最终目标是纯无头的 Ubuntu arm64 服务器。
 
-> **当前阶段：r55 已自动进入 Ubuntu，完成普通重启、Linux → Fastboot → Linux 与 initramfs 逃生入口的软件回归。** Wi-Fi PCIe 可用但仍依赖临时规避，冷启动待验收；最新记录见 [2026-12-15 交接](docs/HANDOFF-2026-12-15.md)。
+> **当前阶段：r57 已恢复 Wi-Fi 与 USB SSH，修复 PCIe Wi-Fi 轮询和固件重置的生命周期竞态。** 物理冷启动、固件故障注入和长时稳定性仍待验收；最新记录见 [2026-12-15 交接](docs/HANDOFF-2026-12-15.md) 和 [Wi-Fi 修复记录](docs/wifi-recovery-2026-12-15.md)。
 
 ## 现状
 
 - 带 BusyBox 与 USB 网卡 + USB 串口的 headless Linux 启动镜像。
 - 板级设备树 `arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts` 与 `pro5_headless_defconfig`。
-- 11 个内核补丁（见 `patches/`），包括 PCIe 诊断和 Linux/Fastboot 软件重启支持。
+- 12 个内核补丁（见 `patches/`），包括 PCIe Wi-Fi 和 Linux/Fastboot 软件重启支持。
 - initramfs 管理 USB 调试与救援，默认交接 userdata 上的 Ubuntu systemd；`pro5-reboot fastboot` 可从最终系统请求进入 Fastboot。
 - `tools/lifecycle-check.py` 自动检查普通重启、Fastboot 往返与 initramfs 逃生入口，判据包括启动 ID、内核、UFS 和 systemd 状态。
+- `tools/check-wifi.py` 检查 Wi-Fi 关联、IPv4 和内核 Oops 状态，支持连续采样。
 - 状态、实验步骤与主机侧命令见 `docs/test-procedure.md`；临时做法及还清办法见 `docs/tech-debt.md`。
 
 ## 目录
@@ -41,6 +42,7 @@ docs/         启动链调查记录、技术债表、上机测试步骤
 | 0009 | PCI 总线扫描阶段日志 | 临时诊断 |
 | 0010 | 系统重启时让 UFS 控制器保持活动 | Pro 5 重启路径修复，待上游评估 |
 | 0011 | 记录重启模式选择与 PMU 寄存器读回 | 临时诊断 |
+| 0012 | BCM43455 PCIe 支持、轮询与固件重置的生命周期修复 | 带外，仍含轮询及省电规避 |
 
 ## 构建
 

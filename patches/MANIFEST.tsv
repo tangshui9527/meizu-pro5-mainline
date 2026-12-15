@@ -12,4 +12,4 @@ ecfe0db762cd69a24ce4ad9ce8c8879e26ea24b104d5d4491fe9293532479c54  0008-pci-exyno
 42c30131e79fe8cd31b04b1e8e25f4a72d226e0deb8fa54852c6ed8eeef594f3  0009-pci-core-add-probe-stage-diagnostics.patch
 db56c3af903bf3d2216f1e5f0714275a7fed4635b807482555814de72f07915e  0010-ufs-core-skip-host-suspend-during-system-restart.patch
 d74a1fde4ec5222e30309c89a8126cd7f92afb46b2d99113857b2d0a5f3afd8f  0011-power-reset-log-reboot-mode-selection-and-readback.patch
-3270d4790c7cd56208752f018081500b7868b8b40d16020fb5020302c02018db  0012-wifi-brcmfmac-add-the-pro5-43455-pcie-endpoint.patch
+aecfe91de5446589e2b364a2ec4912f44cb948cd471a19a6a86e1475e5818957  0012-wifi-brcmfmac-add-the-pro5-43455-pcie-endpoint.patch
