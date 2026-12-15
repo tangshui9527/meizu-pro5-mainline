@@ -63,9 +63,14 @@ TAINT_DIE 未置位，日志无新 Oops、无效 packet ID 或工作队列失速
   日志在本地 r57-fastboot-roundtrip.log。
 - 新 Wi-Fi 检查器的三个 CLI fixture 通过：Ubuntu 正常但 Oops 加
   网卡消失、单独网卡消失都返回 1；健康关联场景返回 0。
+- 随后经 Wi-Fi SSH 连续采样 42 次、间隔 60 秒，覆盖约 41 分钟；
+  全部通过，内核仍为 7.3.8+cc972b4-dirty，Wi-Fi 保持关联并有 IPv4，
+  未见 Oops，UFS/systemd 保持 running。完整输出在忽略的
+  `out/wifi-recovery-20261215/r57-41min-soak.log`。
 
 原始故障日志和本轮回归日志均保存在忽略的
-out/wifi-recovery-20261215/。短时通过不能证明已跨过 r55 的故障窗口。
+out/wifi-recovery-20261215/。长时采样已跨过 r55 已知约 40 分钟的故障窗口；
+固件故障注入、强制 reset 恢复、空闲掉链及无周期扫描保活的稳定性仍待验证。
 
 自动健康检查示例（HOST 为操作者自己的 USB 或 Wi-Fi 地址）：
 
@@ -76,5 +81,5 @@ out/wifi-recovery-20261215/。短时通过不能证明已跨过 r55 的故障窗
 本轮没有改变 initramfs、启动参数、Wi-Fi 固件和扫描保活策略。
 Broadcom debugfs reset 入口未编入，尚未做固件崩溃注入或强制 reset
 回归；不能把启动恢复视为该路径已经真机验证。空闲掉链、中断风暴、
-重复保活、长时稳定性仍归 TD-39；r55 启动生命周期的物理冷启动
-验收也尚未完成。
+重复保活移除后的长时稳定性仍归 TD-39；本次 41 分钟采样只验证当前
+保活配置。r57 的物理断电冷启动也尚未完成，见交接文档。

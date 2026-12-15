@@ -10,14 +10,14 @@
 | TD-01 | arm64 用编进内核的 DTB 顶替 bootloader 传入的原厂 DTB。带外 Kconfig 选项 `BUILTIN_DTB` / `BUILTIN_DTB_NAME`（补丁 0001）。只从原厂 DTB 取 ramdisk 位置，并把那块内存保留 | 带外补丁 | bootloader 从 `dtb` 分区读入原厂 DTB 交给内核，它描述的是 3.10 内核；v7.3.8 的 arm64 没有内建 DTB 选项（riscv/loongarch 有） | 上游接受 arm64 版 `BUILTIN_DTB`，或本板不再需要主线 DTB。副作用：`/sys/firmware/fdt` 显示的是内建树；早期 CPU 特性覆盖参数（`arm64_sw`）仍从原厂 DTB 的 bootargs 解析 | 长期 |
 | TD-02 | 定时器改读物理计数器 CNTPCT，并把定时事件切到物理非安全 PPI（补丁 0002，Kconfig `ARCH_TIMER_REGISTERS_NOT_FW_CONFIGURED`，限定 `ARCH_EXYNOS`） | 带外补丁 | Exynos 7420 的固件在 EL1 进入内核且不保证各核 CNTVOFF 一致，Galaxy S6 主线项目实测时间戳乱跳、RCU 全停（`ref/community-s6/`）；原厂 DTB 也写 `use-physical-timer`。**本机 bootloader 是否配置 CNTVOFF 未验证** | 2026-12-13 起本板架构定时器节点已禁用（TD-29），该补丁在本板暂时不再生效，保留：将来若使能系统计数器并恢复架构定时器，CNTVOFF 未知的问题会回来，仍需此补丁。上游提案状态不变 | 长期（暂不生效） |
 | TD-03 | `aclk_peric0_66` / `aclk_peric1_66` 标记 `CLK_IS_CRITICAL`（补丁 0003） | 带外补丁 | 7420 上 PERIC 接口时钟被关后再访问 CMU PERIC 寄存器会挂总线；Galaxy S6 项目同样修改 | 上游收编。本机上是否仍然必要由 TD-05 的还清过程回答 | 长期 |
-| TD-04 | 启动参数 `maxcpus=1`：首版只开一个核 | 临时规避 | 没有 UART、屏幕不可用，首个实验只回答“USB 设备模式能否起来”；经固件 PSCI 拉起其余 7 核（含 A53 簇）是另一组未知量 | 第一次 USB 联通后，单独做一次“去掉 `maxcpus=1`”的实验，应看到 8 个 CPU | 待还清 |
+| TD-04 | 启动参数 `maxcpus=1`：首版只开一个核 | 临时规避 | 当前 Wi-Fi 依赖轮询；r57 日志显示 IRQ 41 因 `nobody cared` 被禁用。设备映射确认 CPU0/CPU5 是同簇 A53，CPU1–4 是 A57。温度传感器尚未验证 | 先完成 TMU 单独只读验证，再启用 `HOTPLUG_CPU` 并保持 `maxcpus=1`；运行时只上线 CPU5，观察通过后逐颗试 CPU6/7。详见 [TMU 与 A53 多核评估](thermal-smp-plan-2026-12-15.md) | 待还清（r57 单核） |
 | TD-05 | 启动参数 `clk_ignore_unused` | 临时规避 | late_init 关闭未使用时钟可能让某块 IP 失去时钟后挂死 AXI（S6 项目结论）；postmarketOS 的 7420 板级也带着它 | 逐类排查后去掉：先确认 TD-03 生效，再观察 `clk_summary` 里 USB/PERIC 相关时钟的 enable count | 待还清 |
 | TD-06 | 启动参数 `pd_ignore_unused` | 临时规避 | 同上；7420 的通用电源域上电序列不完整，断电后未必能恢复（S6 项目的 GPU 事故） | 单独实验去掉；出问题则改为在设备树里给对应节点摘掉 `power-domains` | 待还清 |
 | TD-07 | 启动参数 `nohz=off` | 临时规避 | Galaxy S6 项目记录 8 核 SMP 需要它，否则 nohz 模式挂死 | TD-04 还清后单独实验开启 NOHZ | 待还清 |
 | TD-08 | UFS 控制器节点保持 `disabled`，驱动已编入（用户决策 2026-12-12） | 有意搁置 | 先把 USB 这条唯一通道跑通；S6 项目的裸机加载链上 UFS PHY 符号时钟能挂死主机 | USB 联通后，补 `vcc/vccq/vccq2-supply`，单独做一次启用 `&ufs` 的实验 | 待还清 |
 | TD-09 | USB 限速 `maximum-speed = "high-speed"` | 临时规避 | 首版不碰 USB 3 PHY 的 super-speed 路径，先验证枚举与网络 | HS 联通后单独实验去掉该属性 | 待还清 |
-| TD-10 | TMU 节点 `disabled`，`CONFIG_EXYNOS_THERMAL` 关闭 | 临时规避 | 温区 critical 阈值 115 °C；读数异常会直接关机，而本板看不到任何提示 | 单独实验启用 TMU，读数合理后再开温控 | 待还清 |
-| TD-11 | 内存只声明到 `0xe1000000`（约 2.51 GiB） | 保守取值 | 原厂 DTB 在顶部划分了一串堆：`0xe1000000` 的 `mipi_lli`（与基带共享）、`0xe1f00000` 的 secure 堆、`0xe2000000` 的 `common` 等，并 memreserve `0xf9900000` 以上 | 上机后逐个实验把非 secure 且不用的堆收回 | 待验证 |
+| TD-10 | TMU 节点 `disabled`，`CONFIG_THERMAL` 与 `CONFIG_EXYNOS_THERMAL` 关闭 | 临时规避 | 当前没有 `/sys/class/thermal`。上游 TMU 驱动要求 critical trip；DTS 删除该 trip 会令 probe 失败，未经校准的读数又可能误触发 115 °C 关机阈值 | 为无 critical 的只读 zone 验证最小驱动改动；低负载确认读数后再设计温控。详见 [TMU 与 A53 多核评估](thermal-smp-plan-2026-12-15.md) | 待还清 |
+| TD-11 | 主线只声明 `0x40000000–0xe1000000`（长度 2.515625 GiB）；原厂 DTB 的 memory 节点长度为 `0xc0000000`（3 GiB），结束于 `0x100000000` | 保守取值 | 原厂 DTB 还定义了 modem/secure/多媒体固定保留区、动态保留请求和顶部 103 MiB `/memreserve/`；用户确认的 4+64 SKU 不能由这个 3 GiB 节点单独证实。未命名空隙也不代表可安全分配 | 逐段核对消费者与保留语义，再一次只回收一个经证据确认的区间；启动后检查 `/proc/iomem`、内存校验、DMA/UFS/网络及重启。详见 [DRAM 审计](memory-audit-2026-12-15.md) | 待验证 |
 | TD-12 | ramoops 固定放在 `0x60000000`，1 MiB | 有意取值 | 该地址远离 bootloader 装载区（kernel `0x40080000`、ramdisk `0x42000000`、DTB `0x48000000`） | 2026-12-13 已实测：热复位链（panic/强制 fastboot → 刷回原厂 → Android）后从 Android `/dev/mem` 成功读出死前内核日志（`docs/first-boot-ramoops-extract.log`），缓冲区 46.8 KB 逐字可辨 | 已验证（2026-12-13） |
 | TD-13 | boot 镜像头 `id` 字段按 AOSP 算法填写，原厂镜像的 id 无法复现 | 已知差异 | 原厂 id `75b1a011…` 与 AOSP 算法不符；原厂镜像是 Magisk 改过的，id 很可能是改之前留下的 → bootloader 不校验（推断）。镜像内未见相关字符串 | 2026-12-13 已实测：带 AOSP 算法 id 的测试镜像被 bootloader 正常加载执行（内核跑到了 samsung_serial_init）→ 不校验 | 已验证（2026-12-13） |
 | TD-14 | `panic=10`：panic 后 10 秒热复位 | 有意取值 | 让 panic 不停在原地，且热复位能保住 pstore | 测试镜像刷进 `bootimg` 后 panic 会形成重启循环，需要按键进 fastboot 才能脱身；届时应改为直接复位进 fastboot（TD-16） | 长期 |
@@ -48,7 +48,7 @@
 
 | TD-37 | defconfig 仍有六项服务器配置未落实 | 已知配置差异 | r55 的 Kconfig 展开未保留 CGROUP_BLKIO、CGROUP_BPF、IP_NF_FILTER、IP_NF_NAT、IP_NF_TARGET_MASQUERADE、IP_NF_MANGLE；本轮未把服务器功能变更混入重启修复 | 对照本地 Kconfig 核查名称与依赖，以独立候选验证实际 cgroup 和容器网络能力，再使 check-kconfig.sh 全部通过 | 待还清（2026-12-15，r55） |
 | TD-38 | initramfs 喂狗进程在 switch_root 后继续运行，systemd 无法接管 watchdog | 临时实现 | r55 仍沿用 r52 的孤儿喂狗循环；能防内核停止调度，不能检测 PID 1 自身阻塞，systemd RuntimeWatchdogSec 受 EBUSY 影响 | 独立验证看门狗 fd 移交、systemd 接管和故障复位，保留 initramfs 救援模式的喂狗能力 | 待还清（交接 D7） |
-| TD-39 | PCIe Wi-Fi 仍依赖驱动轮询及周期 scan 保活 | 临时规避 | r55 后续发生 Oops；r57 修复轮询与 IRQ 消费并发、reset 未停轮询和 work 初始化时机，恢复双通道 SSH 并通过短时负载；尚无强制 reset 注入与长时稳定性证据。详见 [Wi-Fi 修复记录](wifi-recovery-2026-12-15.md) | 验证固件故障恢复，独立定位中断及省电问题，撤除重复保活后通过空闲、负载和重启回归 | 待还清（2026-12-15，r57） |
+| TD-39 | PCIe Wi-Fi 仍依赖驱动轮询及周期 scan 保活 | 临时规避 | r55 后续发生 Oops；r57 修复轮询与 IRQ 消费并发、reset 未停轮询和 work 初始化时机；双向传输、普通重启、Fastboot 往返及 42 次/约 41 分钟连续健康采样通过。强制 reset 注入、空闲掉链及撤除周期保活后的稳定性未验证。详见 [Wi-Fi 修复记录](wifi-recovery-2026-12-15.md) | 验证固件故障恢复，独立定位中断及省电问题，撤除重复保活后通过空闲、负载和重启回归 | 待还清（2026-12-15，r57） |
 
 ## 登记规则
 

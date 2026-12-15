@@ -1,6 +1,16 @@
 # Pro 5 Wi-Fi over PCIe
 
-2026-12-14. The current boot-mode validation image is r34; Wi-Fi is still not operational. The r26 boot attempt led to repeated restarts without a usable USB console. Fastboot subsequently reported a successful rollback of `bootimg` to r25. The last verified image on `recovery` is still r26. Avoid using it as a fallback until its kernel is known to boot.
+## 2026-12-14 initial snapshot (historical)
+
+At the start of this record the boot-mode validation image was r34 and Wi-Fi
+was not yet operational. This is an early historical state; later r44-r50
+association results are recorded below. The r55 failure and current r57
+recovery status are in the [2026-12-15 Wi-Fi recovery record](wifi-recovery-2026-12-15.md).
+
+The r26 boot attempt led to repeated restarts without a usable USB console.
+Fastboot subsequently reported a successful rollback of `bootimg` to r25.
+The last verified image on `recovery` is still r26. Avoid using it as a
+fallback until its kernel is known to boot.
 
 Fastboot reported a successful write of `out/pro5-wifi-pcie-enum.img` (SHA-256 `f13d2531cf9d82ad9cc910a6d7bd6430bde229e476113eb35bcfb702c904f447`). It and r25 contain byte-identical kernels. The running `/init` matched r25, so attribute the observations to kernel `fa170eb` only. Both kernels under test enable the PCIe host and generic MSI support, with `brcmfmac` PCIe/SDIO probing disabled.
 

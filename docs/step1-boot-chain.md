@@ -69,7 +69,10 @@ TWRP `recovery.fstab` 用的名字是 `boot` / `recovery`（Flyme 版），按 `
 | yaxiaiyuting/galaxy-s6-mainline-debian13 | 同 SoC，主线 7.4-rc5，真机跑通；启动链 S-Boot → uniLoader → mainline | `ref/community-s6/` |
 
 从原厂 DTS 读到的板级事实：
-- `memory@40000000` 大小 `0xC0000000`；`0xE1000000` 以上是 ION 堆，其中 `0xE1F00000` 起有 secure 堆。
+- 原厂 `memory@40000000` 的 `reg` 长度是 `0xC0000000`（3 GiB），从
+  `0x40000000` 开始并结束于 `0x100000000`；这不等于节点声明了 4 GiB。
+  `0xE1000000` 起有 modem/ION/secure 等保留区，细节见
+  [DRAM 审计](memory-audit-2026-12-15.md)。
 - PSCI：`smc`，`cpu_off 0x84000002`，`cpu_on 0xC4000003`。
 - 调试串口是 UART2 `0x14C30000`（SPI 457，FIQ debugger）；Pro 5 未引出。
 - USB：DWC3 `0x15400000`（SPI 223），PHY `0x15500000`，`dr_mode = "otg"`。
@@ -176,7 +179,9 @@ sda 编号按 GPT 条目序号（从 1 起）。U-Boot 另在 `sdb`、`sdc` 两�
 
 `ref/stock/stock.dts`（由 `dtb.img` 反编译，7121 行）。根兼容串 `"Meizu, M86"`，`#address-cells = <1>`。
 
-- `memory@40000000` 大小 `0xC0000000`（3 GiB）；`/memreserve/ 0xf9900000 0x6700000`；ION 堆从 `0xe1f00000` 起，首个 secure 堆 `secdma`。
+- `memory@40000000` 的 `reg` 长度 `0xC0000000`（3 GiB），地址范围
+  `[0x40000000, 0x100000000)`；`/memreserve/ 0xf9900000 0x6700000`；
+  `0xe1000000` 起的保留区详见 [DRAM 审计](memory-audit-2026-12-15.md)。
 - PSCI：`smc`，`cpu_off 0x84000002`，`cpu_on 0xC4000003`，与主线 `exynos7.dtsi` 一致。
 - `timer`：`clock-frequency 24000000`、`use-physical-timer`、`use-clocksource-only`。
 - GIC：`0x11001000` 起，与主线一致。
@@ -204,5 +209,5 @@ yaxiaiyuting/galaxy-s6-mainline，主线 6.6 与 7.4-rc5，真机跑通 8 核、
 | 1. `fastboot boot` | 用户实测不支持（2026-12-12）；bootloader 里有 `boot` 命令，可留作一次零写入的尝试 |
 | 2. gzip 还是裸 Image | 裸 `Image`（8.3，推断中） |
 | 3. initrd 与 bootargs 的传递 | initrd 经 `/chosen/linux,initrd-*`（实证存在）；bootargs 来自 `dtb` 分区里的 DTB（`console=ttyFIQ2,115200n8 no_console_suspend ro.hardware=m86 ess_setup=0x46000000`）。本移植改用内建 DTB，只从原厂 DTB 里取 initrd 位置 |
-| 4. 内存 | 原厂 DTB 声明 3 GiB（`0x40000000` 起）。测试镜像先只声明到 `0xe1f00000`（TD-11） |
+| 4. 内存 | 原厂 DTB 声明 3 GiB；当前 r57 DTS 声明到 `0xe1000000`，长度 2.515625 GiB（TD-11） |
 | 5. 原厂 DTB 内容 | 已取得（8.4） |
