@@ -2,7 +2,7 @@
 
 ## 当前真机基线
 
-- r57：Linux 7.3.8+cc972b4-dirty，启动参数仍为 maxcpus=1；可能 CPU 为
+- r57：Linux 7.3.8+cc972b4-dirty，物理冷启动已通过，启动参数仍为 maxcpus=1；可能 CPU 为
   0–7，目前仅 CPU0 online。
 - sysfs 的 DT 映射确认 CPU0 为 MPIDR 0x100（Cortex-A53），CPU5 为
   MPIDR 0x101（同簇 A53）；CPU1–4 对应 Cortex-A57，CPU6–7 是另外两个
@@ -54,7 +54,7 @@ capacity-dmips-mhz。因此内核不能依赖 CPUFreq 调低在线 CPU 的频率
 
 ## 推进顺序
 
-1. r57 Wi-Fi 约 41 分钟检查已通过；完成物理冷启动验收后，固定单核基线。
+1. r57 Wi-Fi 约 41 分钟检查和物理冷启动验收均已通过，固定单核基线。
 2. 独立做 TMU0 只读候选：启用 thermal 框架与 Exynos 驱动，保持
    maxcpus=1、关闭 HOTPLUG_CPU，只启用 TMU0。由于现有驱动强制
    critical trip，先验证一个最小驱动改动能让无 critical 的 sensor zone

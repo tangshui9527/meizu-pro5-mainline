@@ -2,7 +2,7 @@
 
 把 **魅族 Pro 5（Meizu Pro 5 / `m86` / M576 / 三星 Exynos 7420）** 移植到 **上游主线 Linux（`v7.3.8`）**，最终目标是纯无头的 Ubuntu arm64 服务器。
 
-> **当前阶段：r57 已恢复 Wi-Fi 与 USB SSH，修复 PCIe Wi-Fi 轮询和固件重置的生命周期竞态。** 物理冷启动、固件故障注入和长时稳定性仍待验收；最新记录见 [2026-12-15 交接](docs/HANDOFF-2026-12-15.md) 和 [Wi-Fi 修复记录](docs/wifi-recovery-2026-12-15.md)。
+> **当前阶段：r57 已恢复 Wi-Fi 与 USB SSH，修复 PCIe Wi-Fi 轮询和固件重置的生命周期竞态；物理冷启动已通过。** 固件故障注入和撤除周期扫描保活后的长时稳定性仍待验收；最新记录见 [2026-12-15 交接](docs/HANDOFF-2026-12-15.md) 和 [Wi-Fi 修复记录](docs/wifi-recovery-2026-12-15.md)。
 
 ## 现状
 

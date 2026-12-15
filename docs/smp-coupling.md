@@ -125,7 +125,7 @@ TMU 候选需先解决主线驱动强制 critical trip 的问题；删掉 DTS �
 
 ## 5. 当前状态
 
-截至 r57，普通重启和 Linux/Fastboot 往返已通过，Wi-Fi 驱动修复已通过约 41 分钟健康采样；物理冷启动仍待验收。TMU、`HOTPLUG_CPU` 和额外 CPU 均未启用。温度传感器、在线 A53 功耗和长时温升仍需测量。
+截至 r57，普通重启、Linux/Fastboot 往返、约 41 分钟 Wi-Fi 健康采样及物理冷启动均已通过。TMU、`HOTPLUG_CPU` 和额外 CPU 均未启用。温度传感器、在线 A53 功耗和长时温升仍需测量。
 
 设备现状和下一步记录见 [最新交接](HANDOFF-2026-12-15.md)。
 
