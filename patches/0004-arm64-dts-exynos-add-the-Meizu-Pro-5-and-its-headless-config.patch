@@ -328,10 +328,10 @@ index 000000000..3db641419
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..eeeaaa500
+index 000000000..94ddefd32
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,201 @@
 +# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
 +#
 +# The kernel and the BusyBox initramfs are packed into a boot image whose
@@ -491,21 +491,19 @@ index 000000000..eeeaaa500
 +# CONFIG_BRCMFMAC_SDIO is not set
 +CONFIG_RFKILL=y
 +
-+# Containers (Docker). dockerd needs namespaces + cgroup controllers for
-+# resource limits, overlayfs for the image layers, veth + bridge for its
-+# default network, and netfilter for port publishing. None of these were on
-+# in the earlier rounds: the defconfig only had CONFIG_NAMESPACES.
-+CONFIG_CGROUPS=y
++# Containers (Docker): BPF device policy on cgroup v2, memory accounting on
++# cgroup v1 fallback, TUN for slirp4netns, and nftables NAT for bridge networking.
 +CONFIG_CGROUP_CPUACCT=y
 +CONFIG_CGROUP_DEVICE=y
 +CONFIG_CGROUP_FREEZER=y
 +CONFIG_CGROUP_PIDS=y
-+CONFIG_CGROUP_BLKIO=y
 +CONFIG_MEMCG=y
++CONFIG_MEMCG_V1=y
 +CONFIG_CPUSETS=y
 +CONFIG_CGROUP_SCHED=y
 +CONFIG_FAIR_GROUP_SCHED=y
 +CONFIG_CGROUP_NET_PRIO=y
++CONFIG_BPF_SYSCALL=y
 +CONFIG_CGROUP_BPF=y
 +CONFIG_BLK_CGROUP=y
 +CONFIG_BLK_DEV_THROTTLING=y
@@ -517,24 +515,21 @@ index 000000000..eeeaaa500
 +CONFIG_NET_NS=y
 +CONFIG_SECCOMP=y
 +CONFIG_SECCOMP_FILTER=y
-+CONFIG_POSIX_MQUEUE=y
 +CONFIG_VETH=y
 +CONFIG_BRIDGE=y
++CONFIG_TUN=y
 +CONFIG_BRIDGE_NETFILTER=y
 +CONFIG_NETFILTER=y
 +CONFIG_NETFILTER_ADVANCED=y
 +CONFIG_NF_CONNTRACK=y
 +CONFIG_NF_NAT=y
 +CONFIG_NETFILTER_XTABLES=y
-+CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
-+CONFIG_NETFILTER_XT_MATCH_CONNTRACK=y
-+CONFIG_IP_NF_IPTABLES=y
-+CONFIG_IP_NF_FILTER=y
-+CONFIG_IP_NF_NAT=y
-+CONFIG_IP_NF_TARGET_MASQUERADE=y
-+CONFIG_IP_NF_MANGLE=y
++CONFIG_NFT_CT=y
++CONFIG_NFT_COMPAT=y
++CONFIG_NFT_NAT=y
++CONFIG_NFT_MASQ=y
++CONFIG_NFT_REJECT=y
 +CONFIG_NF_TABLES=y
 +CONFIG_NF_TABLES_INET=y
 +CONFIG_NF_TABLES_IPV4=y
 +CONFIG_NF_TABLES_IPV6=y
-+CONFIG_OVERLAY_FS=y

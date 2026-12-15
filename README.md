@@ -2,7 +2,7 @@
 
 把 **魅族 Pro 5（Meizu Pro 5 / `m86` / M576 / 三星 Exynos 7420）** 移植到 **上游主线 Linux（`v7.3.8`）**，最终目标是纯无头的 Ubuntu arm64 服务器。
 
-> **当前阶段：r61 的 TMU0 只读诊断链路已真机读出稳定 52°C；当前启动默认关闭，单核基线健康。读数尚待独立温度计对照，尚未启用额外 CPU。** 下一步先验证温度可信度；最新状态见 [2026-12-15 交接](docs/HANDOFF-2026-12-15.md)、[TMU 诊断记录](docs/tmu-readonly-2026-12-15.md) 和 [TMU/A53 评估](docs/thermal-smp-plan-2026-12-15.md)。
+> **当前阶段：r63 已启用 Docker 所需的 BPF、TUN、cgroup v1 memory 和 nftables 内核支持；rootful 容器、临时 bridge 到网关、RootlessKit/slirp4netns 到虚拟网关均已真机通过。** 现有 daemon 配置仍关闭默认 bridge/NAT，rootless 服务仍使用 host 网络；SoC TMU 保持默认关闭，温度对照待补。见 [最新交接](docs/HANDOFF-2026-12-15.md)、[Docker 内核配置与测试](docs/docker-kernel-config-2026-12-15.md) 和 [TMU 诊断记录](docs/tmu-readonly-2026-12-15.md)。
 
 ## 现状
 
@@ -12,6 +12,7 @@
 - initramfs 管理 USB 调试与救援，默认交接 userdata 上的 Ubuntu systemd；`pro5-reboot fastboot` 可从最终系统请求进入 Fastboot。
 - `tools/lifecycle-check.py` 自动检查普通重启、Fastboot 往返与 initramfs 逃生入口，判据包括启动 ID、内核、UFS 和 systemd 状态。
 - `tools/check-wifi.py` 检查 Wi-Fi 关联、IPv4 和内核 Oops 状态，支持连续采样。
+- `tools/check-docker-runtime.sh` 在真机检查 BPF 容器创建、bridge 网关和 slirp4netns；会清理临时网络。
 - 状态、实验步骤与主机侧命令见 `docs/test-procedure.md`；临时做法及还清办法见 `docs/tech-debt.md`。
 
 ## 目录

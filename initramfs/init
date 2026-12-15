@@ -39,6 +39,17 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts /run /tmp /data /sys/fs/cgroup
 mount -t devpts devpts /dev/pts
+if [ -c /dev/net/tun ]; then
+	# RootlessKit runs as dockertest (uid/gid 1000) and slirp4netns must open
+	# this node. Keep it private to that service account instead of devtmpfs'
+	# default root-only ownership.
+	if ! chown 1000:1000 /dev/net/tun 2>/dev/null ||
+		! chmod 600 /dev/net/tun 2>/dev/null; then
+		log "could not grant dockertest access to /dev/net/tun"
+	fi
+else
+	log "/dev/net/tun is missing; rootless slirp4netns networking is unavailable"
+fi
 if [ -x /bin/pro5-reboot ]; then
 	if cp /bin/pro5-reboot /dev/pro5-reboot 2>/dev/null &&
 		chmod 755 /dev/pro5-reboot 2>/dev/null; then

@@ -2,9 +2,9 @@
 
 ## 当前真机基线
 
-- 当前 r61：Linux 7.3.8+951ba84-dirty，保持 maxcpus=1；CPU0 online，额外 CPU 未启用。
-- TMU0 只读采样链路已在真机手动放行并绑定成功，连续三次读数均为 52°C；解绑后普通重启确认 gate 默认关闭，未自动访问 TMU。该读数尚未与独立温度计对照，不能作为热安全或开核依据。
-- 当前启动 gate 为 N，无 thermal zone；UFS、systemd、Wi-Fi SSH 正常。诊断 zone 没有 trips 和 IRQ handler，且未提供热保护。
+- 当前 r63：Linux 7.3.8+e4a5da6-dirty，保持 maxcpus=1；CPU0 online，额外 CPU 未启用。r62/r63 未更改 TMU 驱动或 DTS。
+- r61 的 TMU0 只读诊断已真机绑定；两次独立读取序列分别稳定在 52°C 与 51°C。解绑后默认 gate 关闭，未自动访问 TMU。尚无同一环境下的外部参考，不能作为热安全或开核依据。
+- 当前启动 gate 为 N，无 thermal zone；UFS、systemd、Wi-Fi 正常。诊断 zone 没有 trips 和 IRQ handler，且未提供热保护。
 - sysfs 的 DT 映射确认 CPU0 为 MPIDR 0x100（Cortex-A53），CPU5 为 MPIDR 0x101（同簇 A53）；CPU1–4 对应 Cortex-A57，CPU6–7 是另外两个 A53。以后只试一个额外 A53 时应显式上线 CPU5；maxcpus=2 会按逻辑编号选中 CPU1，也就是 A57。
 - 当前内核可见 MemTotal=2,556,248 kB（约 2.44 GiB）。原厂 DTB 的 memory 节点长度是 3 GiB；主线声明和保留区审计见 [DRAM 审计](memory-audit-2026-12-15.md)。
 - Wi-Fi 仍依赖轮询；r57 日志记录 irq 41 nobody cared，随后禁用 brcmf_pcie_intr。增加 CPU 前后必须检查 IRQ 状态、网络和内核日志。
@@ -65,8 +65,8 @@ capacity-dmips-mhz。因此内核不能依赖 CPUFreq 调低在线 CPU 的频率
 
 ## 推进顺序
 
-1. 固定单核基线，保持 CPU0 online、其余 CPU offline；当前 r61 已完成启动、TMU 诊断绑定/解绑、默认关闭及普通重启检查。
-2. 先用独立温度计在设备附近做对照，记录环境、测点位置、时间与 TMU 读数。当前 TMU 为 52°C，高于预期空载值，差异未解释前不运行 CPU 负载或上线额外 CPU。
+1. 固定单核基线，保持 CPU0 online、其余 CPU offline；当前 r63 已完成普通重启，r61 已完成 TMU 诊断绑定/解绑及默认关闭检查。
+2. 先获取设备旁另一台手机的型号、温度读数、传感器标签、读取时间和充电/负载状态。Pro 5 的 TMU 读数曾为 52°C、复测 51°C；手机读数只能作环境参考，差异未解释前不运行 CPU 负载或上线额外 CPU。
 3. 若温度对照有合理解释，再安排短时、可中止的 CPU0 单核 A53 相关性试验，观察温度变化方向和恢复，并持续检查 Wi-Fi、UFS、systemd、oops 与 RCU stall。相关性仍不能证明 TMU0 的物理簇归属。
 4. 只有传感器可信且有独立过温保护方案后，才评估单独启用 HOTPLUG_CPU；启动仍保持 maxcpus=1，手动上线 CPU5 测两颗 A53。检查 IRQ 41、Wi-Fi、时钟、温度、UFS 与系统服务，通过后再安排长测。
 5. 两核通过后逐颗上线 CPU6、CPU7；逻辑 CPU1–4（A57）保持 offline。先测 DC 供电电流和温升，再决定四核持续负载边界。

@@ -95,6 +95,8 @@ e33a296c5dc723c0b7abceaf0c347bb05cee7f46dcacbab5187255a09669efbb。
   mode 为 disabled，没有 trip_point_* 文件，也没有 TMU IRQ handler。三次
   温度读取均为 52000 m°C（52°C）。这证明读取链路和转换路径可工作，尚未
   证明绝对温度准确或该传感器对应 A53 簇。
+- 后续在 r61 的单独只读检查中再次绑定，三次读取均为 51000 m°C（51°C）；
+  随即解绑并关闭 gate。此重复读数仍未与同一环境下的外部温度参考比较。
 - 手动解绑成功，gate 设回 N；随后普通重启验证默认 gate 仍为 N，启动时
   在访问 TMU 寄存器前以 -ENODEV 退出。UFS、systemd、Wi-Fi SSH 健康，
   systemctl --failed 为空。
