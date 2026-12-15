@@ -40,12 +40,12 @@ mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts /run /tmp /data /sys/fs/cgroup
 mount -t devpts devpts /dev/pts
 if [ -x /bin/pro5-reboot ]; then
-	: > /dev/pro5-reboot 2>/dev/null
-	if mount --bind /bin/pro5-reboot /dev/pro5-reboot 2>/dev/null; then
-		log "pro5-reboot ready at /bin/pro5-reboot and /dev/pro5-reboot"
+	if cp /bin/pro5-reboot /dev/pro5-reboot 2>/dev/null &&
+		chmod 755 /dev/pro5-reboot 2>/dev/null; then
+		log "pro5-reboot copied to persistent devtmpfs path /dev/pro5-reboot"
 	else
 		rm -f /dev/pro5-reboot
-		log "could not expose pro5-reboot in /dev"
+		log "could not copy pro5-reboot to /dev"
 	fi
 fi
 mount -t tmpfs tmpfs /tmp -o mode=1777
@@ -335,11 +335,10 @@ if [ "$RESCUE" = 0 ] && [ -x "$ROOT/usr/sbin/sshd" ]; then
 	mount --bind /sys "$ROOT/sys" 2>/dev/null
 	mount --bind /dev "$ROOT/dev" 2>/dev/null
 	if [ -x /bin/pro5-reboot ]; then
-		: > "$ROOT/dev/pro5-reboot" 2>/dev/null
-		if mount --bind /bin/pro5-reboot "$ROOT/dev/pro5-reboot" 2>/dev/null; then
-			log "pro5-reboot exposed inside $ROOT"
+		if [ -x "$ROOT/dev/pro5-reboot" ]; then
+			log "pro5-reboot visible inside $ROOT/dev"
 		else
-			log "could not expose pro5-reboot inside $ROOT"
+			log "pro5-reboot missing inside $ROOT/dev"
 		fi
 	fi
 	mount --bind /dev/pts "$ROOT/dev/pts" 2>/dev/null
@@ -480,8 +479,8 @@ do_pivot() {
 		# Re-expose userdata inside the rootfs: Ubuntu can then plant
 		# /data/pro5/stay-init.flag for a rescue boot, and the clock
 		# anchor stays reachable from both worlds at the same path.
-		mkdir -p "$ROOT/data" 2>/dev/null
-		if mount --bind /data "$ROOT/data" 2>/dev/null; then
+		mkdir -p /mnt/ubuntu/data 2>/dev/null
+		if mount --bind /data /mnt/ubuntu/data 2>/dev/null; then
 			log "hand-over: userdata re-exposed at /data inside the rootfs"
 		else
 			log "hand-over: could not re-expose /data (non-fatal)"

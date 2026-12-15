@@ -46,7 +46,8 @@ def main():
     for line in failed:
         print("MISMATCH", line)
     print("RESULT:", "FAIL" if failed else "all options took effect")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

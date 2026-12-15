@@ -2,14 +2,15 @@
 
 把 **魅族 Pro 5（Meizu Pro 5 / `m86` / M576 / 三星 Exynos 7420）** 移植到 **上游主线 Linux（`v7.3.8`）**，最终目标是纯无头的 Ubuntu arm64 服务器。
 
-> **当前阶段：r34 已在真机完成 Linux → Fastboot → Linux 软件往返。** Wi-Fi PCIe 仍在诊断中；各硬件结论和未完成事项见 `docs/`。
+> **当前阶段：r55 已自动进入 Ubuntu，完成普通重启、Linux → Fastboot → Linux 与 initramfs 逃生入口的软件回归。** Wi-Fi PCIe 可用但仍依赖临时规避，冷启动待验收；最新记录见 [2026-12-15 交接](docs/HANDOFF-2026-12-15.md)。
 
 ## 现状
 
 - 带 BusyBox 与 USB 网卡 + USB 串口的 headless Linux 启动镜像。
 - 板级设备树 `arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts` 与 `pro5_headless_defconfig`。
 - 11 个内核补丁（见 `patches/`），包括 PCIe 诊断和 Linux/Fastboot 软件重启支持。
-- PID 1 管理 USB 调试、救援模式和 Ubuntu chroot 服务；`pro5-reboot fastboot` 可从 Linux 请求进入 Fastboot。
+- initramfs 管理 USB 调试与救援，默认交接 userdata 上的 Ubuntu systemd；`pro5-reboot fastboot` 可从最终系统请求进入 Fastboot。
+- `tools/lifecycle-check.py` 自动检查普通重启、Fastboot 往返与 initramfs 逃生入口，判据包括启动 ID、内核、UFS 和 systemd 状态。
 - 状态、实验步骤与主机侧命令见 `docs/test-procedure.md`；临时做法及还清办法见 `docs/tech-debt.md`。
 
 ## 目录

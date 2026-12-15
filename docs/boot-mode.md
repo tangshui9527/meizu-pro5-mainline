@@ -1,5 +1,8 @@
 # Linux 与 Fastboot 软件往返
 
+2026-12-15：r55 已在 Ubuntu 最终根目录通过自动 Fastboot 往返，持久 helper
+及工具用法见 [生命周期回归](lifecycle-2026-12-15.md)。下文保留 r29–r34 的诊断过程。
+
 最后更新：2026-12-14（CST）。验收时设备运行 r34（7.3.8+4f1a1f2-dirty），UFS 为 running；sda26 为 r34，SHA-256 fc05709f5c4db7ed4cb02c504b7521b1e0164798d7a92bfb79588a91b657a7be；sda27 仍为 r26，misc BCB 未修改。
 
 目标是让 Linux 从软件进入 Fastboot，并能在 Fastboot 执行 `fastboot reboot` 返回 Linux。真机验收时主机使用本地 platform-tools 28.0.2；该二进制不随仓库分发。首次切换成功后，后续开发不再依赖按键。

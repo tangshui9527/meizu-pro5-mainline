@@ -25,7 +25,7 @@
 | TD-16 | Linux 软件进入 Fastboot 并返回 Linux | 带外设备树配置 | r32 只更新 INFORM4 低字节且未触发板级 SWRESET；r33/r34 加入 PMU syscon-reboot 后，已完成两次主机识别 Fastboot、自动 fastboot reboot、SSH 返回 Linux 的往返。r34 另将 INFORM4 改为整字写。详见 [软件重启往返](boot-mode.md) | 无；后续若改动重启设备树，再复验往返 | 已验证（2026-12-14，r34） |
 | TD-17 | 看门狗挂死救援已启用（2026-12-13 第三轮起）：watchdog@101d0000 启用，内核参数 tmr_atboot=1 tmr_margin=30 武装，/init 喂狗保活 | 有意启用 | r29 停止 /dev/watchdog 喂狗后硬件看门狗复位成功；r34 的软件重启已由 PMU SWRESET 完成，watchdog 继续用于挂死恢复 | 无；除非后续发现看门狗影响正常运行 | 长期 |
 | TD-18 | A53 簇没有 PMU 节点 | 有意省略 | 只影响 A53 核上的 perf 计数，不影响启动 | 需要性能分析时补 `arm,cortex-a53-pmu` | 待还清 |
-| TD-19 | 调试串口保留为控制台，但本板没有引出 | 有意保留 | 作为 `/dev/console` 的落点，并让同一镜像可用于焊了测试点的板子 | 不需要 | 长期 |
+| TD-19 | USB ACM 调试串口保留为日志旁路控制台 | 有意保留 | ttyGS0 仍接收内核日志，便于插线读取；2026-12-15 r53 起 `console=tty0` 排在最后，`/dev/console` 不再依赖没有读者的 USB 串口，systemd 日志写入 kmsg | 无；若变更控制台顺序则重做无人读取 ACM 的关机回归 | 长期 |
 | TD-20 | 带外修改要求 `CONFIG_EFI` 关闭 | 约束条件 | EFI stub 改写的是内存里的那份 DTB，内建 DTB 路径下看不到 | TD-01 还清后自然解除 | 长期 |
 | TD-21 | `/init` 里 `dmesg -w` 不确定该 BusyBox 是否支持，启动后检查进程，已退出就改读 `/dev/kmsg` | 待验证 | 该二进制把帮助文本压缩存放，无法从字符串判断；回退逻辑已在主机上用 dash 验证（`tools/test-init.py`） | 上机后看 `/tmp/dmesg.log` 的格式 | 待验证 |
 | TD-22 | `CONFIG_VT` 仍为开 | 已知取舍 | 非 `EXPERT` 下该选项不可关闭，没有显示驱动时只是多占几十 KB | 不需要 | 长期 |
@@ -43,8 +43,12 @@
 
 | TD-33 | Pro 5 诊断内核暂缓 PCIe1 自动探测，需管理员经 sysfs 手动触发。枚举试验用 `pci=nomsi` 绕过通用 MSI 注册 | 临时诊断 | r26 的 `42af95e` 曾出现 IRQ 类型告警和软锁死；r27 单次手动绑定记录到 Gen1 x1 链路和端点 `14e4:43ab`，但 host probe 未完成，设备随后重启。证据见 [Wi-Fi 记录](wifi-pcie.md) 和 `out/r27-pcie-manual-20261214-console-ramoops-0.log` | 用 r28 阶段标记定位停点；确认 host probe 可返回、端点持续可见且 UFS 稳定后，再移除临时参数和手动入口并恢复自动探测 | 待定位 |
 | TD-34 | 通用 PCI 核心暂加 PRO5PCI 日志，标记每个总线/设备槽扫描及 host probe 的扫描、资源分配、设备注册阶段 | 临时诊断 | r27 pstore 最后停在 endpoint ASPM 初始化后，未出现 host probe 完成或复位原因。r28 候选已加入阶段标记，尚未上机验证 | 定位并修复实际挂点后移除临时标记；记录在 pstore 的信息量足够后不保留逐槽日志 | 待验证 |
-| TD-35 | Ubuntu chroot 中的 /dev/pro5-reboot helper 暴露 | 已验证修复 | r29 的非递归 /dev bind 没传播嵌套挂载；r30 在 bind /dev 到 chroot 后直接 bind helper，真机 test -x /dev/pro5-reboot 成功，helper 能请求系统重启 | 无；若后续改动 /init 则重验 | 已验证（2026-12-14，r30） |
+| TD-35 | Ubuntu 最终根目录中的 /dev/pro5-reboot helper 可用性 | 已验证修复 | r53/r54 的嵌套 bind 在 switch_root 后仅剩 0 字节占位文件；r55 把 helper 复制到 devtmpfs，最终根目录中为可执行的 1048 B 文件，并由该路径自动完成 Linux → Fastboot → Linux | 后续变更 /dev 或 switch_root 时重验 | 已验证（2026-12-15，r55，[生命周期回归](lifecycle-2026-12-15.md)） |
 | TD-36 | syscon reboot-mode 插桩记录 notifier 命令、magic 和 INFORM4 写入/读回；PMU debugfs registers 文件遍历地址会触发同步外部 abort | 临时诊断 | r34 已串口确认 0xfc 整字写入、读回 0x000000fc，且完成 Linux/Fastboot 往返。对 /sys/kernel/debug/regmap/dummy-system-controller@0x00000000105c0000/registers 执行 grep 曾在 regmap_mmio_read32le 发生 abort，证据 out/pro5-r30-console-20261214.log | 本轮诊断结束后移除通用插桩；永不再读取整份 PMU registers | 待还清 |
+
+| TD-37 | defconfig 仍有六项服务器配置未落实 | 已知配置差异 | r55 的 Kconfig 展开未保留 CGROUP_BLKIO、CGROUP_BPF、IP_NF_FILTER、IP_NF_NAT、IP_NF_TARGET_MASQUERADE、IP_NF_MANGLE；本轮未把服务器功能变更混入重启修复 | 对照本地 Kconfig 核查名称与依赖，以独立候选验证实际 cgroup 和容器网络能力，再使 check-kconfig.sh 全部通过 | 待还清（2026-12-15，r55） |
+| TD-38 | initramfs 喂狗进程在 switch_root 后继续运行，systemd 无法接管 watchdog | 临时实现 | r55 仍沿用 r52 的孤儿喂狗循环；能防内核停止调度，不能检测 PID 1 自身阻塞，systemd RuntimeWatchdogSec 受 EBUSY 影响 | 独立验证看门狗 fd 移交、systemd 接管和故障复位，保留 initramfs 救援模式的喂狗能力 | 待还清（交接 D7） |
+| TD-39 | PCIe Wi-Fi 仍依赖驱动轮询及周期 scan 保活 | 临时规避 | r55 的 initramfs 与 Ubuntu pro5-keepalive.service 都保留 5 秒扫描，Wi-Fi 本轮可用；unit 转义已修，但空闲掉链与中断路径根因未还清 | 独立定位中断及省电问题，撤除重复保活后通过空闲、负载和重启回归；详见 [Wi-Fi 记录](wifi-pcie.md) | 待还清（交接 D9） |
 
 ## 登记规则
 
