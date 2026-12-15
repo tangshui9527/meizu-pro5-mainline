@@ -32,10 +32,10 @@ index d4f88cfc6..7bca7f92d 100644
  obj-$(CONFIG_PCIE_NXP_S32G) += pcie-nxp-s32g.o
 diff --git a/drivers/pci/controller/dwc/pci-exynos7420.c b/drivers/pci/controller/dwc/pci-exynos7420.c
 new file mode 100644
-index 000000000..2a1cc4219
+index 000000000..8454d0c25
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pci-exynos7420.c
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,355 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Exynos7420 PCIe host controller.
@@ -50,6 +50,7 @@ index 000000000..2a1cc4219
 +#include <linux/clk.h>
 +#include <linux/delay.h>
 +#include <linux/gpio/consumer.h>
++#include <linux/interrupt.h>
 +#include <linux/io.h>
 +#include <linux/kernel.h>
 +#include <linux/mfd/syscon.h>
@@ -60,6 +61,13 @@ index 000000000..2a1cc4219
 +
 +#include "pcie-designware.h"
 +
++#define EXYNOS7420_PCIE_IRQ_PULSE		0x000
++#define EXYNOS7420_PCIE_IRQ_LEVEL		0x004
++#define EXYNOS7420_PCIE_IRQ_SPECIAL	0x008
++#define EXYNOS7420_PCIE_IRQ_EN_PULSE	0x00c
++#define EXYNOS7420_PCIE_IRQ_EN_LEVEL	0x010
++#define EXYNOS7420_PCIE_IRQ_EN_SPECIAL	0x014
++#define EXYNOS7420_PCIE_INTX_ASSERT	(BIT(0) | BIT(2) | BIT(4) | BIT(6))
 +#define EXYNOS7420_PCIE_SW_WAKE		0x018
 +#define EXYNOS7420_PCIE_APP_LTSSM	0x02c
 +#define EXYNOS7420_PCIE_L1_BUG_FIX	0x038
@@ -195,6 +203,37 @@ index 000000000..2a1cc4219
 +	return 0;
 +}
 +
++static void exynos7420_pcie_disable_irqs(void *data)
++{
++	struct exynos7420_pcie *pcie = data;
++	void __iomem *elbi = pcie->pci.elbi_base;
++
++	writel(0, elbi + EXYNOS7420_PCIE_IRQ_EN_PULSE);
++	writel(0, elbi + EXYNOS7420_PCIE_IRQ_EN_LEVEL);
++	writel(0, elbi + EXYNOS7420_PCIE_IRQ_EN_SPECIAL);
++	readl(elbi + EXYNOS7420_PCIE_IRQ_EN_PULSE);
++}
++
++static irqreturn_t exynos7420_pcie_irq_handler(int irq, void *data)
++{
++	struct exynos7420_pcie *pcie = data;
++	void __iomem *elbi = pcie->pci.elbi_base;
++	u32 status;
++
++	status = readl(elbi + EXYNOS7420_PCIE_IRQ_PULSE) &
++		 readl(elbi + EXYNOS7420_PCIE_IRQ_EN_PULSE);
++	if (!status)
++		return IRQ_NONE;
++
++	/*
++	 * The host latches INTx messages independently of the endpoint's
++	 * mailbox. Clearing only brcmfmac's mailbox leaves the GIC asserted.
++	 */
++	writel(status, elbi + EXYNOS7420_PCIE_IRQ_PULSE);
++	readl(elbi + EXYNOS7420_PCIE_IRQ_PULSE);
++	return IRQ_HANDLED;
++}
++
 +static int exynos7420_pcie_host_init(struct dw_pcie_rp *pp)
 +{
 +	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -220,6 +259,35 @@ index 000000000..2a1cc4219
 +	writel(1, pci->elbi_base + EXYNOS7420_PCIE_L1_BUG_FIX);
 +
 +	exynos7420_pcie_phy_config(pcie);
++
++	/*
++	 * Replace the bootloader's broad interrupt masks before enabling
++	 * INTx. The downstream and mainline Exynos hosts both acknowledge
++	 * these W1C latches in a handler shared with the endpoint driver.
++	 */
++	exynos7420_pcie_disable_irqs(pcie);
++	writel(readl(pci->elbi_base + EXYNOS7420_PCIE_IRQ_PULSE),
++	       pci->elbi_base + EXYNOS7420_PCIE_IRQ_PULSE);
++	writel(readl(pci->elbi_base + EXYNOS7420_PCIE_IRQ_LEVEL),
++	       pci->elbi_base + EXYNOS7420_PCIE_IRQ_LEVEL);
++	writel(readl(pci->elbi_base + EXYNOS7420_PCIE_IRQ_SPECIAL),
++	       pci->elbi_base + EXYNOS7420_PCIE_IRQ_SPECIAL);
++	pp->irq = platform_get_irq(to_platform_device(pci->dev), 0);
++	if (pp->irq < 0)
++		return pp->irq;
++	ret = devm_request_irq(pci->dev, pp->irq,
++			       exynos7420_pcie_irq_handler, IRQF_SHARED,
++			       "exynos7420-pcie", pcie);
++	if (ret)
++		return ret;
++	ret = devm_add_action_or_reset(pci->dev, exynos7420_pcie_disable_irqs, pcie);
++	if (ret)
++		return ret;
++	writel(EXYNOS7420_PCIE_INTX_ASSERT,
++	       pci->elbi_base + EXYNOS7420_PCIE_IRQ_EN_PULSE);
++	readl(pci->elbi_base + EXYNOS7420_PCIE_IRQ_EN_PULSE);
++	dev_info(pci->dev, "INTx pulse acknowledgment enabled on IRQ %d\n",
++		 pp->irq);
 +	dev_info(pci->dev, "PHY configured, MSI %s\n",
 +		 pci_msi_enabled() ? "enabled" : "disabled");
 +	return 0;

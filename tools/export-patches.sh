@@ -39,6 +39,7 @@ emit() { # emit FILE MESSAGE PATHSPEC...
 emit 0001-arm64-let-a-built-in-device-tree-replace-the-bootloader-one.patch \
 	arch/arm64/Kconfig arch/arm64/kernel/setup.c
 emit 0002-clocksource-arm_arch_timer-read-the-physical-counter-when-firmwar.patch \
+	Documentation/devicetree/bindings/timer/arm,arch_timer.yaml \
 	drivers/clocksource/Kconfig drivers/clocksource/arm_arch_timer.c
 emit 0003-clk-samsung-exynos7-add-the-clock-gates-this-board-needs.patch \
 	drivers/clk/samsung/clk-exynos7.c include/dt-bindings/clock/exynos7-clk.h

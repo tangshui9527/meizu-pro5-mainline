@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..3db641419
+index 000000000..105ce2656
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,306 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -145,17 +145,12 @@ index 000000000..3db641419
 +};
 +
 +/*
-+ * Round-5 configuration (TD-29, supersedes the MCT route): the architected
-+ * counter RUNS on this board — the vendor kernel uses it as its active
-+ * clocksource (arch_sys_counter, verified on device) — but Samsung
-+ * firmware never sets CNTKCTL_EL1.EL1PCTEN, so EL1 reads of the PHYSICAL
-+ * counter return 0. The virtual counter (CNTVCT) and the virtual timer are
-+ * not gated and CNTVOFF_EL2 stays at its reset value of 0 under this
-+ * bootloader, so the plain virtual-timer path is correct: do NOT set
-+ * arm,cpu-registers-not-fw-configured (round 1's mistake — patch 0002
-+ * switched the clocksource to CNTPCT, which reads 0, and the clockevents
-+ * to the physical timer, which cannot be programmed from EL1; that hung
-+ * the boot at the first jiffies-dependent call).
++ * Timer trial after the r65 cpu5 test: use CNTPCT for the clocksource but
++ * retain the virtual timer event path that already works on this bootloader.
++ * CPU0's early log shows CNTPCT advancing at the DT-provided 24 MHz rate;
++ * all CPUs enter at EL1 and CNTVCT differs greatly from CNTPCT. This proves
++ * physical-counter reads on CPU0 only. Keep maxcpus=1 until this image passes
++ * single-core timekeeping checks, then test cpu5 without load.
 + *
 + * The MCT node stays parked below: its probe hangs the bus on this board
 + * (rounds 2-4 all died inside time_init with the MCT enabled, before the
@@ -163,6 +158,7 @@ index 000000000..3db641419
 + */
 +&{/timer} {
 +	clock-frequency = <24000000>;
++	arm,cpu-registers-not-fw-configured;
 +};
 +
 +/* The bootloader does not enable it either, and the clock driver must turn
@@ -328,7 +324,7 @@ index 000000000..3db641419
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..94ddefd32
+index 000000000..7fed29fd5
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
 @@ -0,0 +1,201 @@
@@ -352,7 +348,7 @@ index 000000000..94ddefd32
 +CONFIG_RD_GZIP=y
 +CONFIG_SMP=y
 +CONFIG_NR_CPUS=8
-+# CONFIG_HOTPLUG_CPU is not set
++CONFIG_HOTPLUG_CPU=y
 +
 +# Platform. CONFIG_EFI must stay off: with a built-in device tree the blob
 +# from the bootloader is replaced, and that is the one the EFI stub edits.

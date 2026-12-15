@@ -1,5 +1,25 @@
+diff --git a/Documentation/devicetree/bindings/timer/arm,arch_timer.yaml b/Documentation/devicetree/bindings/timer/arm,arch_timer.yaml
+index c65e48a15..9dc5014c8 100644
+--- a/Documentation/devicetree/bindings/timer/arm,arch_timer.yaml
++++ b/Documentation/devicetree/bindings/timer/arm,arch_timer.yaml
+@@ -85,10 +85,11 @@ properties:
+ 
+   arm,cpu-registers-not-fw-configured:
+     type: boolean
+-    description: Firmware does not initialize any of the generic timer CPU
+-      registers, which contain their architecturally-defined reset values. Only
+-      supported for 32-bit systems which follow the ARMv7 architected reset
+-      values.
++    description: Firmware does not initialize the generic timer CPU registers
++      consistently. With the arm64 workaround in this tree, the physical
++      counter is used as the clocksource while the virtual timer remains the
++      clockevent source. On 32-bit systems following ARMv7 architected reset
++      values, the physical timer is used for both.
+ 
+   arm,no-tick-in-suspend:
+     type: boolean
 diff --git a/drivers/clocksource/Kconfig b/drivers/clocksource/Kconfig
-index d9c76dd44..873344f54 100644
+index d9c76dd44..cabf15813 100644
 --- a/drivers/clocksource/Kconfig
 +++ b/drivers/clocksource/Kconfig
 @@ -387,6 +387,20 @@ config SUN50I_ERRATUM_UNKNOWN1
@@ -15,16 +35,16 @@ index d9c76dd44..873344f54 100644
 +	  This option enables a workaround for boards on which firmware enters
 +	  the kernel at EL1 without giving every CPU the same CNTVOFF_EL2, so
 +	  that CNTVCT has a different offset on each of them. The offset cannot
-+	  be corrected from EL1, and the clocksource is read from the physical
-+	  counter instead, with the physical timer used for events. The
-+	  workaround will be active when the arm,cpu-registers-not-fw-configured
-+	  property is found in the timer node.
++	  be corrected from EL1, so arm64 reads the clocksource from the physical
++	  counter and retains the virtual timer for clockevents. 32-bit systems
++	  use the physical timer for both. The workaround is active when the
++	  arm,cpu-registers-not-fw-configured property is found in the timer node.
 +
  config ARM_GLOBAL_TIMER
  	bool "Support for the ARM global timer" if COMPILE_TEST
  	select TIMER_OF if OF
 diff --git a/drivers/clocksource/arm_arch_timer.c b/drivers/clocksource/arm_arch_timer.c
-index cc9a8b399..90d1ab2e3 100644
+index cc9a8b399..3ceb1d929 100644
 --- a/drivers/clocksource/arm_arch_timer.c
 +++ b/drivers/clocksource/arm_arch_timer.c
 @@ -402,6 +402,14 @@ static const struct arch_timer_erratum_workaround ool_workarounds[] = {
@@ -42,25 +62,40 @@ index cc9a8b399..90d1ab2e3 100644
  #ifdef CONFIG_ARM64_ERRATUM_1418040
  	{
  		.match_type = ate_match_local_cap_id,
-@@ -1191,10 +1199,19 @@ static int __init arch_timer_of_init(struct device_node *np)
+@@ -1189,14 +1197,30 @@ static int __init arch_timer_of_init(struct device_node *np)
+ 	arch_timer_check_ool_workaround(ate_match_dt, np);
+ 
  	/*
- 	 * If we cannot rely on firmware initializing the timer registers then
- 	 * we should use the physical timers instead.
+-	 * If we cannot rely on firmware initializing the timer registers then
+-	 * we should use the physical timers instead.
++	 * If firmware did not initialize per-CPU timer registers, use the
++	 * physical counter as the clocksource. On arm64, retain the virtual
++	 * timer for clockevents: its per-CPU interrupt path is known to work,
++	 * while physical timer access may not be enabled by EL2 firmware.
++	 * 32-bit systems continue to select the physical timer as before.
 +	 *
 +	 * arm64/booting.rst asks firmware that enters the kernel at EL1 to
 +	 * give every CPU the same CNTVOFF_EL2, and CNTVOFF is only writable
 +	 * from EL2, so firmware that skips this leaves each CPU with its own
-+	 * offset in CNTVCT. Let arm64 boards opt out of the virtual timer
-+	 * through the same property.
++	 * offset in CNTVCT. The out-of-line workaround above redirects stable
++	 * CNTVCT reads to CNTPCT. Keep the arm64 clockevent on the virtual timer;
++	 * its compare value is relative to the same per-CPU CNTVCT used by its
++	 * interrupt path, and does not require synchronized offsets across CPUs.
  	 */
 -	if (IS_ENABLED(CONFIG_ARM) &&
+-	    of_property_read_bool(np, "arm,cpu-registers-not-fw-configured"))
+-		arch_timer_uses_ppi = ARCH_TIMER_PHYS_SECURE_PPI;
+-	else
 +	if ((IS_ENABLED(CONFIG_ARM) ||
 +	     IS_ENABLED(CONFIG_ARCH_TIMER_REGISTERS_NOT_FW_CONFIGURED)) &&
- 	    of_property_read_bool(np, "arm,cpu-registers-not-fw-configured"))
--		arch_timer_uses_ppi = ARCH_TIMER_PHYS_SECURE_PPI;
-+		arch_timer_uses_ppi = IS_ENABLED(CONFIG_ARM64) ?
-+					ARCH_TIMER_PHYS_NONSECURE_PPI :
-+					ARCH_TIMER_PHYS_SECURE_PPI;
- 	else
++	    of_property_read_bool(np, "arm,cpu-registers-not-fw-configured")) {
++		if (IS_ENABLED(CONFIG_ARM64))
++			arch_timer_uses_ppi = ARCH_TIMER_VIRT_PPI;
++		else
++			arch_timer_uses_ppi = ARCH_TIMER_PHYS_SECURE_PPI;
++	} else {
  		arch_timer_uses_ppi = arch_timer_select_ppi();
++	}
  
+ 	if (!arch_timer_ppi[arch_timer_uses_ppi]) {
+ 		pr_err("No interrupt available, giving up\n");

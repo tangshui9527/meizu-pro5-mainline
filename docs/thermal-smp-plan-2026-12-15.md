@@ -2,12 +2,13 @@
 
 ## 当前真机基线
 
-- 当前 r63：Linux 7.3.8+e4a5da6-dirty，保持 maxcpus=1；CPU0 online，额外 CPU 未启用。r62/r63 未更改 TMU 驱动或 DTS。
-- r61 的 TMU0 只读诊断已真机绑定；两次独立读取序列分别稳定在 52°C 与 51°C。解绑后默认 gate 关闭，未自动访问 TMU。尚无同一环境下的外部参考，不能作为热安全或开核依据。
-- 当前启动 gate 为 N，无 thermal zone；UFS、systemd、Wi-Fi 正常。诊断 zone 没有 trips 和 IRQ handler，且未提供热保护。
+- 当前 r66：Linux 7.3.8+3492db4-dirty，保持 maxcpus=1；启动后 CPU0 online。CNTPCT clocksource + virtual PPI 已通过单核运行及 cpu5 四次无负载短启停；TMU 驱动/DTS 未更改，TMU gate 仍关闭。长时与负载稳定性未验。
+- r61 的 TMU0 只读诊断已真机绑定；两次独立读取序列分别稳定在 52°C 与 51°C。2026-12-15 19:14:52–19:14:54 CST 在 r63 上重复读取仍为 51°C，随后解绑并关闭 gate。Mi 6 于 19:06:08 CST 的 CPU 通道为 32.3–33.9°C；两次相差 8 分 44 秒且传感器属于不同 SoC，仅提示 17.1°C 以上的差异，不能校准 Pro 5 TMU。
+- 当前启动 gate 为 N，无 thermal zone；UFS、systemd、Wi-Fi 正常。r64 上一次手动绑定失败：`Read-only trim probe failed: -110, status 0x11b0`，未注册 zone、未启动 CPU 负载；gate 已恢复为 N。诊断 zone 没有 trips 和 IRQ handler，且未提供热保护。
+- r65 历史测试中 cpu5 时间戳约 4001.281 秒，而此前 cpu0 日志约 247.052 秒；journald 报时间回拨，systemd 服务 watchdog 超时。r66 仅将 clocksource 读取改为 CNTPCT、保留 virtual PPI，cpu5 四次无负载短启停的时间戳连续。CNTVOFF_EL2 未直接读取，寄存器根因仍未证实；长期 SMP 未验。详情与原始日志位置见 [SMP 耦合记录](smp-coupling.md)。
 - sysfs 的 DT 映射确认 CPU0 为 MPIDR 0x100（Cortex-A53），CPU5 为 MPIDR 0x101（同簇 A53）；CPU1–4 对应 Cortex-A57，CPU6–7 是另外两个 A53。以后只试一个额外 A53 时应显式上线 CPU5；maxcpus=2 会按逻辑编号选中 CPU1，也就是 A57。
 - 当前内核可见 MemTotal=2,556,248 kB（约 2.44 GiB）。原厂 DTB 的 memory 节点长度是 3 GiB；主线声明和保留区审计见 [DRAM 审计](memory-audit-2026-12-15.md)。
-- Wi-Fi 仍依赖轮询；r57 日志记录 irq 41 nobody cared，随后禁用 brcmf_pcie_intr。增加 CPU 前后必须检查 IRQ 状态、网络和内核日志。
+- r57 曾因 irq 41 nobody cared 禁用 brcmf_pcie_intr；r64 加入 host INTx 共享 handler 后，测试期间 IRQ 41 持续计数，未见 nobody cared，仍依赖 D2H 轮询。r66 cpu5 短测期间没有开展吞吐或 CPU 负载测试。
 
 ## 上游与下游差异
 
@@ -65,10 +66,9 @@ capacity-dmips-mhz。因此内核不能依赖 CPUFreq 调低在线 CPU 的频率
 
 ## 推进顺序
 
-1. 固定单核基线，保持 CPU0 online、其余 CPU offline；当前 r63 已完成普通重启，r61 已完成 TMU 诊断绑定/解绑及默认关闭检查。
-2. 先获取设备旁另一台手机的型号、温度读数、传感器标签、读取时间和充电/负载状态。Pro 5 的 TMU 读数曾为 52°C、复测 51°C；手机读数只能作环境参考，差异未解释前不运行 CPU 负载或上线额外 CPU。
-3. 若温度对照有合理解释，再安排短时、可中止的 CPU0 单核 A53 相关性试验，观察温度变化方向和恢复，并持续检查 Wi-Fi、UFS、systemd、oops 与 RCU stall。相关性仍不能证明 TMU0 的物理簇归属。
-4. 只有传感器可信且有独立过温保护方案后，才评估单独启用 HOTPLUG_CPU；启动仍保持 maxcpus=1，手动上线 CPU5 测两颗 A53。检查 IRQ 41、Wi-Fi、时钟、温度、UFS 与系统服务，通过后再安排长测。
-5. 两核通过后逐颗上线 CPU6、CPU7；逻辑 CPU1–4（A57）保持 offline。先测 DC 供电电流和温升，再决定四核持续负载边界。
+1. 保持 maxcpus=1，CPU0 online、其余 CPU offline。r66 已写入 sda26：时钟源读取 CNTPCT，arm64 clockevent 继续用虚拟定时器；镜像和 SHA-256 记录在 [SMP 耦合记录](smp-coupling.md)。
+2. r66 单核运行约 300 秒且 cpu5 四次无负载启停通过，journal、systemd、RCU、Wi-Fi、UFS 未见即时回归；这只是短时 smoke test。继续积累单核 idle 稳定性，不延长 CPU5 在线时间、不施加负载。
+3. 并行继续 TMU 只读路径分析，并确认直流供电余量。需要可信温度和受控停止方案后，才能增加 CPU 负载；不同步的 Mi 6 数据不能替代 SoC 结温测量。
+4. 更长时间稳定性及温控/供电门槛通过后，再评估 cpu5 的逐步验证；之后是否试 CPU6/7 取决于结果。
 
-温度与多核实验分开执行；每个固件候选仅写已授权的 bootimg 分区，并按项目规则核对运行态、分区、容量、镜像摘要及写后回读。当前 TMU gate 关闭且没有额外 CPU online。
+温度与多核实验分开执行；每个固件候选仅写已授权的 bootimg 分区，并按项目规则核对运行态、分区、容量、镜像摘要及写后回读。当前 TMU gate 关闭且没有额外 CPU online。r66 已解决 r65 中观察到的即时时间戳错位，但短测不能证明长期 SMP；当前门槛是 idle 稳定性、可信温度与供电条件。
