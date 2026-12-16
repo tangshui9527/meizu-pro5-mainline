@@ -1,0 +1,215 @@
+diff --git a/drivers/cpuidle/Kconfig.arm b/drivers/cpuidle/Kconfig.arm
+index b88b01aa5..bca37afe1 100644
+--- a/drivers/cpuidle/Kconfig.arm
++++ b/drivers/cpuidle/Kconfig.arm
+@@ -43,6 +43,16 @@ config ARM_PSCI_CPUIDLE_DOMAIN
+ 	  which is needed to support the hierarchical DT based layout of the
+ 	  idle states.
+ 
++config ARM_EXYNOS7420_LEGACY_CPUIDLE
++	bool "Pro 5 legacy Samsung local CPU power-down trial"
++	depends on ARM64 && ARCH_EXYNOS && ARM_PSCI_FW
++	depends on !ARM_PSCI_CPUIDLE
++	help
++	  Local C2 for Apollo cores using the M576 firmware ABI and
++	  kernel-side PMU preparation. C2 starts disabled for manual validation;
++	  Independent MCT G0 broadcast supplies wakeups. No CPD or LPM.
++	  This is a board-specific diagnostic path, not a generic PSCI ABI.
++
+ config ARM_BIG_LITTLE_CPUIDLE
+ 	bool "Support for ARM big.LITTLE processors"
+ 	depends on ARCH_VEXPRESS_TC2_PM || ARCH_EXYNOS || COMPILE_TEST
+diff --git a/drivers/cpuidle/Makefile b/drivers/cpuidle/Makefile
+index 88cbc2a7a..d563838db 100644
+--- a/drivers/cpuidle/Makefile
++++ b/drivers/cpuidle/Makefile
+@@ -24,6 +24,7 @@ obj-$(CONFIG_ARM_ZYNQ_CPUIDLE)		+= cpuidle-zynq.o
+ obj-$(CONFIG_ARM_U8500_CPUIDLE)         += cpuidle-ux500.o
+ obj-$(CONFIG_ARM_AT91_CPUIDLE)          += cpuidle-at91.o
+ obj-$(CONFIG_ARM_EXYNOS_CPUIDLE)        += cpuidle-exynos.o
++obj-$(CONFIG_ARM_EXYNOS7420_LEGACY_CPUIDLE) += cpuidle-exynos7420.o
+ obj-$(CONFIG_ARM_CPUIDLE)		+= cpuidle-arm.o
+ obj-$(CONFIG_ARM_PSCI_CPUIDLE)		+= cpuidle-psci.o
+ obj-$(CONFIG_ARM_PSCI_CPUIDLE_DOMAIN)	+= cpuidle-psci-domain.o
+diff --git a/drivers/cpuidle/cpuidle-exynos7420.c b/drivers/cpuidle/cpuidle-exynos7420.c
+new file mode 100644
+index 000000000..03c05e1f1
+--- /dev/null
++++ b/drivers/cpuidle/cpuidle-exynos7420.c
+@@ -0,0 +1,176 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Pro 5's legacy Samsung CPU_SUSPEND ABI needs kernel-side PMU preparation.
++ * The M576 BSP (2d3fa1c) sends raw power_state 0 even for C2, after clearing
++ * the local CPU power request. Unlike generic PSCI standby, it supplies a
++ * resume address and saves CPU context. No cluster or system LPM here.
++ */
++#define pr_fmt(fmt) "CPUidle exynos7420: " fmt
++
++#include <linux/cpu.h>
++#include <linux/cpuidle.h>
++#include <linux/cpu_pm.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/psci.h>
++
++#include <asm/cpuidle.h>
++#include <asm/memory.h>
++#include <asm/smp_plat.h>
++#include <asm/suspend.h>
++
++#define APOLLO_CONFIGURATION(core) (0x2200 + (core) * 0x80)
++#define APOLLO_L2_OPTION 0x2628
++#define CPU_OPTION 0x08
++#define CPU_DURATION0 0x10
++#define LOCAL_PWR_CFG 0xf
++#define C2_REQUIRED_OPTION (BIT(28) | BIT(16) | BIT(1) | BIT(0))
++#define USE_STANDBYWFE BIT(24)
++#define USE_AUTOMATIC_L2FLUSHREQ BIT(17)
++#define USE_STANDBYWFIL2 BIT(16)
++#define USE_L2_RETENTION BIT(4)
++
++static void __iomem *exynos7420_pmu;
++static cpumask_t exynos7420_c2_cpus;
++
++static __cpuidle int exynos7420_c2_finisher(unsigned long offset)
++{
++	/* Match M576 exynos_cpu_down(): request local power-off before WFI. */
++	writel_relaxed(readl_relaxed(exynos7420_pmu + offset) & ~LOCAL_PWR_CFG,
++		       exynos7420_pmu + offset);
++	dsb(sy);
++	return psci_ops.cpu_suspend(0, __pa_symbol(cpu_resume));
++}
++
++static __cpuidle int exynos7420_c2_suspend(unsigned long unused)
++{
++	u64 mpidr = cpu_logical_map(smp_processor_id());
++	u32 core = MPIDR_AFFINITY_LEVEL(mpidr, 0);
++	u32 offset = APOLLO_CONFIGURATION(core);
++	u32 config;
++	int ret;
++
++	config = readl_relaxed(exynos7420_pmu + offset);
++	if ((config & LOCAL_PWR_CFG) != LOCAL_PWR_CFG)
++		return -EBUSY;
++
++	ret = cpu_suspend(offset, exynos7420_c2_finisher);
++
++	/* Match M576 exynos_cpu_up(): reassert local power after resume or abort. */
++	writel_relaxed(readl_relaxed(exynos7420_pmu + offset) | LOCAL_PWR_CFG,
++		       exynos7420_pmu + offset);
++	dsb(sy);
++	return ret;
++}
++
++static __cpuidle int exynos7420_enter_idle(struct cpuidle_device *dev,
++					struct cpuidle_driver *drv, int index)
++{
++	return CPU_PM_CPU_IDLE_ENTER_PARAM_RCU(exynos7420_c2_suspend, index, 0);
++}
++
++static struct cpuidle_driver exynos7420_idle_driver = {
++	.name = "exynos7420_legacy",
++	.owner = THIS_MODULE,
++	.cpumask = &exynos7420_c2_cpus,
++	.states = {
++		{
++			.enter = exynos7420_enter_idle,
++			.exit_latency = 1,
++			.target_residency = 1,
++			.power_usage = UINT_MAX,
++			.name = "WFI",
++			.desc = "ARM WFI",
++		},
++		{
++			.enter = exynos7420_enter_idle,
++			.exit_latency = 100,
++			.target_residency = 750,
++			.flags = CPUIDLE_FLAG_TIMER_STOP | CPUIDLE_FLAG_RCU_IDLE |
++				 CPUIDLE_FLAG_OFF,
++			.name = "C2",
++			.desc = "M576 local CPU power-down",
++		},
++	},
++	.state_count = 2,
++	.safe_state_index = 0,
++};
++
++static int __init exynos7420_idle_init(void)
++{
++	struct device_node *np;
++	int cpu, ret;
++	u64 mpidr;
++	u32 option, duration, core, offset, l2_option;
++
++	if (!of_machine_is_compatible("meizu,m86"))
++		return -ENODEV;
++	if (!psci_ops.cpu_suspend ||
++	    get_psci_0_1_function_ids().cpu_suspend != 0xc4000001)
++		return -EOPNOTSUPP;
++
++	np = of_find_compatible_node(NULL, NULL, "samsung,exynos7-pmu");
++	if (!np)
++		return -ENODEV;
++	exynos7420_pmu = of_iomap(np, 0);
++	of_node_put(np);
++	if (!exynos7420_pmu)
++		return -ENOMEM;
++
++	/* Match M576 init_pmu_l2_option() for Apollo only; no cluster power-off. */
++	l2_option = readl_relaxed(exynos7420_pmu + APOLLO_L2_OPTION);
++	if (l2_option == U32_MAX) {
++		ret = -ENODEV;
++		goto unmap;
++	}
++	for_each_possible_cpu(cpu) {
++		mpidr = cpu_logical_map(cpu);
++		/* MCT G0 wakes Apollo cores; never enter Atlas CPD/LPM. */
++		if (MPIDR_AFFINITY_LEVEL(mpidr, 1) != 1 ||
++		    MPIDR_AFFINITY_LEVEL(mpidr, 0) > 3)
++			continue;
++		core = MPIDR_AFFINITY_LEVEL(mpidr, 0);
++		offset = APOLLO_CONFIGURATION(core);
++		option = readl_relaxed(exynos7420_pmu + offset + CPU_OPTION);
++		if (option == U32_MAX) {
++			pr_err("CPU%d PMU option read failed\n", cpu);
++			ret = -ENODEV;
++			goto unmap;
++		}
++		cpumask_set_cpu(cpu, &exynos7420_c2_cpus);
++	}
++	if (cpumask_empty(&exynos7420_c2_cpus)) {
++		ret = -ENODEV;
++		goto unmap;
++	}
++	ret = cpuidle_register(&exynos7420_idle_driver, NULL);
++	if (ret)
++		goto unmap;
++	/* All C2 states are disabled; no CPU can enter during preparation. */
++	l2_option &= ~(USE_AUTOMATIC_L2FLUSHREQ | USE_L2_RETENTION);
++	l2_option |= USE_STANDBYWFIL2;
++	writel_relaxed(l2_option, exynos7420_pmu + APOLLO_L2_OPTION);
++	for_each_cpu(cpu, &exynos7420_c2_cpus) {
++		mpidr = cpu_logical_map(cpu);
++		offset = APOLLO_CONFIGURATION(MPIDR_AFFINITY_LEVEL(mpidr, 0));
++		/* Match M576 init_pmu_cpu_option() for Apollo cores. */
++		option = readl_relaxed(exynos7420_pmu + offset + CPU_OPTION);
++		option = (option | C2_REQUIRED_OPTION) & ~USE_STANDBYWFE;
++		writel_relaxed(option, exynos7420_pmu + offset + CPU_OPTION);
++		/* DUR_WAIT_RESET=15, DUR_SCALL=1. */
++		duration = readl_relaxed(exynos7420_pmu + offset + CPU_DURATION0);
++		duration = (duration | (0xf << 20)) & ~(0xf << 4);
++		writel_relaxed(duration | BIT(4),
++			       exynos7420_pmu + offset + CPU_DURATION0);
++	}
++	dsb(sy);
++	pr_info("raw-state-0 C2 registered for CPUs %*pbl, disabled until sysfs enable\n",
++		cpumask_pr_args(&exynos7420_c2_cpus));
++	return 0;
++unmap:
++	iounmap(exynos7420_pmu);
++	return ret;
++}
++device_initcall(exynos7420_idle_init);

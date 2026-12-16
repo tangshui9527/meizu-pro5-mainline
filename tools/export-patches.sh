@@ -13,7 +13,7 @@ OUT=$WS/patches
 
 # Keep the tree an honest "upstream + patches" tree: only tracked files, and
 # the two added ones, may differ from the tag.
-NEW_FILES="arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts arch/arm64/configs/pro5_headless_defconfig drivers/pci/controller/dwc/pci-exynos7420.c"
+NEW_FILES="arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts arch/arm64/configs/pro5_headless_defconfig drivers/pci/controller/dwc/pci-exynos7420.c drivers/cpuidle/cpuidle-exynos7420.c drivers/clocksource/exynos7420-broadcast.c"
 
 # Some files differ from a sibling file in letter case only. On a host
 # filesystem that does not distinguish case (macOS) the two collapse into one
@@ -68,6 +68,11 @@ emit 0013-thermal-exynos7-add-read-only-board-diagnostics.patch \
 	drivers/thermal/samsung/exynos_tmu.c
 emit 0014-dt-bindings-thermal-add-read-only-exynos-mode.patch \
 	Documentation/devicetree/bindings/thermal/samsung,exynos-thermal.yaml
+emit 0015-cpuidle-exynos7420-add-disabled-local-C2-trial.patch \
+	drivers/cpuidle/Kconfig.arm drivers/cpuidle/Makefile \
+	drivers/cpuidle/cpuidle-exynos7420.c
+emit 0016-clocksource-exynos7420-add-late-broadcast-trial.patch \
+	drivers/clocksource/Makefile drivers/clocksource/exynos7420-broadcast.c
 
 BASE=$(cd "$TREE" && git rev-parse HEAD)
 COVERED=$(for f in "$OUT"/0*.patch; do grep '^diff --git ' "$f"; done |

@@ -19,7 +19,7 @@ index c65e48a15..9dc5014c8 100644
    arm,no-tick-in-suspend:
      type: boolean
 diff --git a/drivers/clocksource/Kconfig b/drivers/clocksource/Kconfig
-index d9c76dd44..cabf15813 100644
+index d9c76dd44..348e62500 100644
 --- a/drivers/clocksource/Kconfig
 +++ b/drivers/clocksource/Kconfig
 @@ -387,6 +387,20 @@ config SUN50I_ERRATUM_UNKNOWN1
@@ -43,6 +43,21 @@ index d9c76dd44..cabf15813 100644
  config ARM_GLOBAL_TIMER
  	bool "Support for the ARM global timer" if COMPILE_TEST
  	select TIMER_OF if OF
+@@ -458,6 +472,14 @@ config CLKSRC_EXYNOS_MCT
+ 	help
+ 	  Support for Multi Core Timer controller on Exynos SoCs.
+ 
++config CLKSRC_EXYNOS7420_BROADCAST
++	bool "Pro 5 late MCT broadcast experiment"
++	depends on ARM64 && ARCH_EXYNOS && COMMON_CLK
++	help
++	  Register only global comparator 0 after platform clocks are available.
++	  Keep the architectural clocksource and per-CPU clockevents unchanged.
++	  Restricted to the Meizu Pro 5; a hardware IRQ self-test gates registration.
++
+ config CLKSRC_SAMSUNG_PWM
+ 	bool "PWM timer driver for Samsung S3C, S5P" if COMPILE_TEST
+ 	depends on HAS_IOMEM
 diff --git a/drivers/clocksource/arm_arch_timer.c b/drivers/clocksource/arm_arch_timer.c
 index cc9a8b399..3ceb1d929 100644
 --- a/drivers/clocksource/arm_arch_timer.c

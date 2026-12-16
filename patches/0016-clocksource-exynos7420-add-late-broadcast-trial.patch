@@ -1,0 +1,220 @@
+diff --git a/drivers/clocksource/Makefile b/drivers/clocksource/Makefile
+index b46376af6..31028a8d5 100644
+--- a/drivers/clocksource/Makefile
++++ b/drivers/clocksource/Makefile
+@@ -45,6 +45,7 @@ obj-$(CONFIG_CADENCE_TTC_TIMER)	+= timer-cadence-ttc.o
+ obj-$(CONFIG_CLKSRC_STM32)	+= timer-stm32.o
+ obj-$(CONFIG_CLKSRC_STM32_LP)	+= timer-stm32-lp.o
+ obj-$(CONFIG_CLKSRC_EXYNOS_MCT)	+= exynos_mct.o
++obj-$(CONFIG_CLKSRC_EXYNOS7420_BROADCAST) += exynos7420-broadcast.o
+ obj-$(CONFIG_CLKSRC_LPC32XX)	+= timer-lpc32xx.o
+ obj-$(CONFIG_CLKSRC_MPS2)	+= mps2-timer.o
+ obj-$(CONFIG_CLKSRC_SAMSUNG_PWM)	+= samsung_pwm_timer.o
+diff --git a/drivers/clocksource/exynos7420-broadcast.c b/drivers/clocksource/exynos7420-broadcast.c
+new file mode 100644
+index 000000000..114de3641
+--- /dev/null
++++ b/drivers/clocksource/exynos7420-broadcast.c
+@@ -0,0 +1,202 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Pro 5 bring-up: MCT G0 as a late hardware broadcast event, no clocksource. */
++#include <linux/clk.h>
++#include <linux/clockchips.h>
++#include <linux/completion.h>
++#include <linux/delay.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/irq.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#define CNT_L 0x100
++#define CNT_U 0x104
++#define COMP_L 0x200
++#define COMP_U 0x204
++#define TCON 0x240
++#define INT_CSTAT 0x244
++#define INT_ENB 0x248
++#define WSTAT 0x24c
++#define COMP_ENABLE BIT(0)
++#define COMP_AUTO BIT(1)
++#define COUNTER_START BIT(8)
++
++struct pro5_broadcast {
++	void __iomem *base;
++	struct clock_event_device evt;
++	struct completion test_done;
++	bool testing;
++};
++
++static struct pro5_broadcast *to_broadcast(struct clock_event_device *evt)
++{
++	return container_of(evt, struct pro5_broadcast, evt);
++}
++
++static int pro5_mct_write(struct pro5_broadcast *b, u32 off, u32 val, u32 mask)
++{
++	u32 status;
++	int ret;
++
++	writel_relaxed(val, b->base + off);
++	ret = readl_poll_timeout_atomic(b->base + WSTAT, status, status & mask,
++				       1, 1000);
++	if (!ret)
++		writel_relaxed(mask, b->base + WSTAT);
++	return ret;
++}
++
++static u64 pro5_mct_count(struct pro5_broadcast *b)
++{
++	u32 hi, lo, again;
++
++	do {
++		hi = readl_relaxed(b->base + CNT_U);
++		lo = readl_relaxed(b->base + CNT_L);
++		again = readl_relaxed(b->base + CNT_U);
++	} while (hi != again);
++	return ((u64)hi << 32) | lo;
++}
++
++static int pro5_mct_stop(struct clock_event_device *evt)
++{
++	struct pro5_broadcast *b = to_broadcast(evt);
++	u32 val = readl_relaxed(b->base + TCON);
++
++	writel_relaxed(readl_relaxed(b->base + INT_ENB) & ~COMP_ENABLE,
++		       b->base + INT_ENB);
++	return pro5_mct_write(b, TCON, val & ~(COMP_ENABLE | COMP_AUTO), BIT(16));
++}
++
++static int pro5_mct_next(unsigned long cycles, struct clock_event_device *evt)
++{
++	struct pro5_broadcast *b = to_broadcast(evt);
++	u64 target;
++	u32 val;
++	int ret;
++
++	ret = pro5_mct_stop(evt);
++	if (ret)
++		return ret;
++	target = pro5_mct_count(b) + cycles;
++	ret = pro5_mct_write(b, COMP_L, lower_32_bits(target), BIT(0));
++	if (ret)
++		return ret;
++	ret = pro5_mct_write(b, COMP_U, upper_32_bits(target), BIT(1));
++	if (ret)
++		return ret;
++	writel_relaxed(COMP_ENABLE, b->base + INT_CSTAT);
++	writel_relaxed(readl_relaxed(b->base + INT_ENB) | COMP_ENABLE,
++		       b->base + INT_ENB);
++	val = readl_relaxed(b->base + TCON) | COMP_ENABLE;
++	ret = pro5_mct_write(b, TCON, val, BIT(16));
++	if (ret)
++		return ret;
++	return pro5_mct_count(b) >= target ? -ETIME : 0;
++}
++
++static irqreturn_t pro5_mct_interrupt(int irq, void *data)
++{
++	struct pro5_broadcast *b = data;
++
++	if (!(readl_relaxed(b->base + INT_CSTAT) & COMP_ENABLE))
++		return IRQ_NONE;
++	writel_relaxed(COMP_ENABLE, b->base + INT_CSTAT);
++	if (READ_ONCE(b->testing))
++		complete(&b->test_done);
++	else
++		b->evt.event_handler(&b->evt);
++	return IRQ_HANDLED;
++}
++
++static int pro5_mct_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct pro5_broadcast *b;
++	struct clk *clock;
++	unsigned long rate;
++	u64 count;
++	int irq, ret;
++
++	if (!of_machine_is_compatible("meizu,m86"))
++		return -ENODEV;
++	b = devm_kzalloc(dev, sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return -ENOMEM;
++	b->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(b->base))
++		return PTR_ERR(b->base);
++	clock = devm_clk_get(dev, "fin_pll");
++	if (IS_ERR(clock))
++		return dev_err_probe(dev, PTR_ERR(clock), "counter clock\n");
++	rate = clk_get_rate(clock);
++	if (rate != 24000000)
++		return -EINVAL;
++	clock = devm_clk_get_enabled(dev, "mct");
++	if (IS_ERR(clock))
++		return dev_err_probe(dev, PTR_ERR(clock), "bus clock\n");
++	/* The existing early FRC bring-up must have left the counter running. */
++	if (!(readl_relaxed(b->base + TCON) & COUNTER_START))
++		return dev_err_probe(dev, -ENODEV, "FRC is not running\n");
++	count = pro5_mct_count(b);
++	udelay(5);
++	if (pro5_mct_count(b) == count)
++		return dev_err_probe(dev, -ENODEV, "FRC is stopped\n");
++	b->evt = (struct clock_event_device) {
++		.name = "pro5-mct-broadcast",
++		.features = CLOCK_EVT_FEAT_ONESHOT,
++		.rating = 250,
++		.cpumask = cpumask_of(0),
++		.set_next_event = pro5_mct_next,
++		.set_state_shutdown = pro5_mct_stop,
++		.set_state_oneshot = pro5_mct_stop,
++		.set_state_oneshot_stopped = pro5_mct_stop,
++		.tick_resume = pro5_mct_stop,
++	};
++	ret = pro5_mct_stop(&b->evt);
++	if (ret)
++		return dev_err_probe(dev, ret, "G0 stop acknowledgement\n");
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++	init_completion(&b->test_done);
++	WRITE_ONCE(b->testing, true);
++	ret = devm_request_irq(dev, irq, pro5_mct_interrupt,
++			       IRQF_TIMER | IRQF_NOBALANCING, dev_name(dev), b);
++	if (ret)
++		return ret;
++	ret = irq_set_affinity(irq, cpumask_of(0));
++	if (ret)
++		return ret;
++	/* A live IRQ test precedes clockevent registration. */
++	ret = pro5_mct_next(rate / 100, &b->evt);
++	if (!ret && !wait_for_completion_timeout(&b->test_done, HZ / 10))
++		ret = -ETIMEDOUT;
++	pro5_mct_stop(&b->evt);
++	synchronize_irq(irq);
++	if (ret)
++		return dev_err_probe(dev, ret, "G0 interrupt self-test\n");
++	WRITE_ONCE(b->testing, false);
++	b->evt.irq = irq;
++	clockevents_config_and_register(&b->evt, rate, 0xff, 0xffffffff);
++	dev_info(dev, "G0 IRQ self-test passed; CNTPCT timekeeping unchanged\n");
++	return 0;
++}
++
++static const struct of_device_id pro5_mct_match[] = {
++	{ .compatible = "meizu,m86-mct-broadcast" },
++	{ }
++};
++
++static struct platform_driver pro5_mct_driver = {
++	.probe = pro5_mct_probe,
++	.driver = {
++		.name = "pro5-mct-broadcast",
++		.of_match_table = pro5_mct_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(pro5_mct_driver);

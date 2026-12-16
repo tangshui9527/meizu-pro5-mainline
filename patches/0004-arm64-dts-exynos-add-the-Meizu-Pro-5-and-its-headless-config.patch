@@ -12,10 +12,10 @@ index 8c48ce2e0..6ed34c76f 100644
  	exynos7870-j6lte.dtb		\
 diff --git a/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
 new file mode 100644
-index 000000000..03a0014dc
+index 000000000..ea6a20104
 --- /dev/null
 +++ b/arch/arm64/boot/dts/exynos/exynos7420-meizu-pro5.dts
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,370 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Meizu Pro 5 (M576 / m86) device tree source
@@ -57,7 +57,7 @@ index 000000000..03a0014dc
 +		 */
 +		/* TD-33: PCIe stays on INTx via interrupt-map; the MSI path
 +		 * cold-resets the board during link training. ASPM still off. */
-+		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 console=tty0 systemd.log_target=kmsg systemd.mask=pro5-keepalive.service ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused nohz=off s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi pcie_aspm=off";
++		bootargs = "earlycon=exynos4210,mmio32,0x14c30000 console=ttyGS0 console=tty0 systemd.log_target=kmsg systemd.mask=pro5-keepalive.service ignore_loglevel initcall_debug log_buf_len=2M panic=10 rdinit=/init maxcpus=1 clk_ignore_unused pd_ignore_unused s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 pci=nomsi pcie_aspm=off";
 +	};
 +
 +	memory@40000000 {
@@ -111,11 +111,38 @@ index 000000000..03a0014dc
 +
 +/* exynos7.dtsi only describes the A57 cluster; the SoC has four A53 as well. */
 +&{/cpus} {
++	idle-states {
++		/*
++			 * M576's C2 index is an idle table index, not a PSCI state ID.
++			 * The raw firmware parameter is 0; local PMU prepare and a real
++			 * cpu_suspend/resume path are required by this legacy ABI.
++			 * The r78 driver leaves C2 disabled for manual verification.
++		 */
++		apollo_c2: cpu-sleep-0 {
++			compatible = "arm,idle-state";
++			arm,psci-suspend-param = <0x00000000>;
++			entry-latency-us = <100>;
++			exit-latency-us = <100>;
++			min-residency-us = <750>;
++			local-timer-stop;
++		};
++
++		atlas_c2: cpu-sleep-1 {
++			compatible = "arm,idle-state";
++			arm,psci-suspend-param = <0x00000000>;
++			entry-latency-us = <100>;
++			exit-latency-us = <100>;
++			min-residency-us = <2000>;
++			local-timer-stop;
++		};
++	};
++
 +	cpu_apollo0: cpu@100 {
 +		device_type = "cpu";
 +		compatible = "arm,cortex-a53";
 +		reg = <0x100>;
 +		enable-method = "psci";
++		cpu-idle-states = <&apollo_c2>;
 +	};
 +
 +	cpu_apollo1: cpu@101 {
@@ -123,6 +150,7 @@ index 000000000..03a0014dc
 +		compatible = "arm,cortex-a53";
 +		reg = <0x101>;
 +		enable-method = "psci";
++		cpu-idle-states = <&apollo_c2>;
 +	};
 +
 +	cpu_apollo2: cpu@102 {
@@ -130,6 +158,7 @@ index 000000000..03a0014dc
 +		compatible = "arm,cortex-a53";
 +		reg = <0x102>;
 +		enable-method = "psci";
++		cpu-idle-states = <&apollo_c2>;
 +	};
 +
 +	cpu_apollo3: cpu@103 {
@@ -137,7 +166,18 @@ index 000000000..03a0014dc
 +		compatible = "arm,cortex-a53";
 +		reg = <0x103>;
 +		enable-method = "psci";
++		cpu-idle-states = <&apollo_c2>;
 +	};
++};
++
++&cpu_atlas0 { cpu-idle-states = <&atlas_c2>; };
++&cpu_atlas1 { cpu-idle-states = <&atlas_c2>; };
++&cpu_atlas2 { cpu-idle-states = <&atlas_c2>; };
++&cpu_atlas3 { cpu-idle-states = <&atlas_c2>; };
++
++&{/psci} {
++	/* Present in the original Pro 5 PSCI v0.1 firmware description. */
++	cpu_suspend = <0xC4000001>;
 +};
 +
 +&fin_pll {
@@ -167,9 +207,13 @@ index 000000000..03a0014dc
 + */
 +&{/soc@0} {
 +	timer@101c0000 {
-+		compatible = "samsung,exynos4210-mct";
++		/* A platform probe, deliberately excluded from early timer_of. */
++		compatible = "meizu,m86-mct-broadcast";
 +		reg = <0x101c0000 0x800>;
-+		status = "disabled";
++		interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&fin_pll>, <&clock_peris PCLK_MCT>;
++		clock-names = "fin_pll", "mct";
++		status = "okay";
 +	};
 +};
 +
@@ -232,6 +276,26 @@ index 000000000..03a0014dc
 + */
 +&ufs {
 +	status = "okay";
++};
++
++/* The vendor M86 tree places the A53 rail on S2MPS15 BUCK3. */
++&hsi2c_5 {
++	status = "okay";
++
++	pmic@66 {
++		compatible = "samsung,s2mps15-pmic";
++		reg = <0x66>;
++
++		regulators {
++			vdd_apollo: BUCK3 {
++				regulator-name = "vdd_apollo";
++				regulator-min-microvolt = <500000>;
++				regulator-max-microvolt = <1200000>;
++				regulator-ramp-delay = <12000>;
++				regulator-always-on;
++			};
++		};
++	};
 +};
 +
 +/* PCIe1 is the BCM43455 Wi-Fi link on this board; PCIe0 stays disabled. */
@@ -324,10 +388,10 @@ index 000000000..03a0014dc
 +};
 diff --git a/arch/arm64/configs/pro5_headless_defconfig b/arch/arm64/configs/pro5_headless_defconfig
 new file mode 100644
-index 000000000..7fed29fd5
+index 000000000..8603df5ad
 --- /dev/null
 +++ b/arch/arm64/configs/pro5_headless_defconfig
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,208 @@
 +# Meizu Pro 5 (Exynos 7420) headless bring-up configuration.
 +#
 +# The kernel and the BusyBox initramfs are packed into a boot image whose
@@ -361,12 +425,15 @@ index 000000000..7fed29fd5
 +CONFIG_PM=y
 +CONFIG_PM_GENERIC_DOMAINS=y
 +# CONFIG_SUSPEND is not set
-+# CONFIG_CPU_IDLE is not set
++CONFIG_CPU_IDLE=y
++# CONFIG_ARM_PSCI_CPUIDLE is not set
++CONFIG_ARM_EXYNOS7420_LEGACY_CPUIDLE=y
 +# CONFIG_CPU_FREQ is not set
 +# CONFIG_KEXEC is not set
 +
 +# Clock and timer quirks of this SoC
 +CONFIG_CLKSRC_EXYNOS_MCT=y
++CONFIG_CLKSRC_EXYNOS7420_BROADCAST=y
 +CONFIG_ARCH_TIMER_REGISTERS_NOT_FW_CONFIGURED=y
 +CONFIG_COMMON_CLK_SAMSUNG=y
 +CONFIG_EXYNOS_ARM64_COMMON_CLK=y
@@ -471,6 +538,10 @@ index 000000000..7fed29fd5
 +# dwmmc2 is the TF slot, not Wi-Fi. Its card-detect/pin setup is not yet
 +# verified for this board, so it stays disabled during PCIe bring-up.
 +CONFIG_REGULATOR_FIXED_VOLTAGE=y
++CONFIG_I2C=y
++CONFIG_I2C_EXYNOS5=y
++CONFIG_MFD_SEC_I2C=y
++CONFIG_REGULATOR_S2MPS11=y
 +CONFIG_MMC=y
 +CONFIG_MMC_DW=y
 +CONFIG_MMC_DW_EXYNOS=y
