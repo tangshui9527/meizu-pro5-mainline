@@ -84,7 +84,11 @@ jobs:
         run: |
           set -e
           cd kernel
-          # m86-dtb.S .incbin's this file; build the dtb before Image
+          # m86-dtb.S .incbin's this file; build the dtb before Image.
+          # Restrict the dtbs pass to m86: other exynos boards in this tree
+          # fail dtc (exynos7.dtsi references missing label bus_mif).
+          printf 'subdir-y := exynos\n' > arch/arm64/boot/dts/Makefile
+          printf 'dtb-$(CONFIG_ARCH_EXYNOS) += exynos7420-m86.dtb\n' > arch/arm64/boot/dts/exynos/Makefile
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" dtbs
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
           ls -l arch/arm64/boot/Image arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
