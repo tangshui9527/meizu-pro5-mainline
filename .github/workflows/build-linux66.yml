@@ -84,6 +84,8 @@ jobs:
         run: |
           set -e
           cd kernel
+          # m86-dtb.S .incbin's this file; build the dtb before Image
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
           ls -l arch/arm64/boot/Image arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
           file arch/arm64/boot/Image
