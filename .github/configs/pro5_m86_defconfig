@@ -104,6 +104,7 @@ CONFIG_USB_CONFIGFS_RNDIS=y
 CONFIG_USB_CONFIGFS_ACM=y
 CONFIG_U_SERIAL_CONSOLE=y
 CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_GADGET=y
 CONFIG_USB_DWC3_EXYNOS=y
 CONFIG_PHY_EXYNOS5_USBDRD=y
 CONFIG_REGULATOR=y
@@ -131,7 +132,15 @@ CONFIG_INET=y
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
 CONFIG_TMPFS=y
+CONFIG_TMPFS_XATTR=y
 CONFIG_CONFIGFS_FS=y
+
+# Core userland requirements: the initramfs /init is a script, and the Ubuntu
+# rootfs is systemd + dynamically linked ELF binaries.
+CONFIG_BINFMT_ELF=y
+CONFIG_BINFMT_SCRIPT=y
+CONFIG_FHANDLE=y
+CONFIG_INOTIFY_USER=y
 
 # Console log that survives a warm reset, for the case where USB never
 # comes up. The stall detectors only report: nothing is allowed to turn a

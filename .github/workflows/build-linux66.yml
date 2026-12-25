@@ -61,11 +61,16 @@ jobs:
           assert s.count(needle) == 1, 'chosen stdout-path anchor not found'
           props = ('\n\t\tlinux,initrd-start = <0x0 0x42000000>;'
                    '\n\t\tlinux,initrd-end = <0x0 0x421d7c21>;')
-          open(p, 'w').write(s.replace(needle, needle + props, 1))
+          s = s.replace(needle, needle + props, 1)
+          old_boot = 'bootargs = "earlycon=exynos4210,0x14c30000 console=ttySAC0,115200n8 console=tty0 rdinit=/init maxcpus=8 loglevel=4 nokaslr panic=5 oops=panic drm.vblankoffdelay=100 drm.dumb_render_allow=1";'
+          new_boot = 'bootargs = "earlycon=exynos4210,0x14c30000 console=ttySAC0,115200n8 console=tty0 rdinit=/init maxcpus=8 loglevel=4 log_buf_len=2M nokaslr panic=5 s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30 systemd.log_target=kmsg systemd.mask=pro5-keepalive.service drm.vblankoffdelay=100 drm.dumb_render_allow=1";'
+          assert s.count(old_boot) == 1, 'chosen bootargs anchor not found'
+          s = s.replace(old_boot, new_boot, 1)
+          open(p, 'w').write(s)
           PY
 
           echo "=== key config ==="
-          grep -E "^CONFIG_(M86|ARM_EXYNOS7420|ARM_EXYNOS_BUS|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_CONFIGFS|USB_DWC3|PHY_EXYNOS5|SCSI_UFS|PHY_SAMSUNG_UFS|EXT4_FS|MFD_SEC|REGULATOR_S2MPS11|CPU_FREQ|PM_DEVFREQ|EXYNOS_THERMAL|EFI|MODULES)" .config || true
+          grep -E "^CONFIG_(M86|ARM_EXYNOS7420|ARM_EXYNOS_BUS|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_CONFIGFS|USB_DWC3|PHY_EXYNOS5|SCSI_UFS|PHY_SAMSUNG_UFS|EXT4_FS|MFD_SEC|REGULATOR_S2MPS11|CPU_FREQ|PM_DEVFREQ|EXYNOS_THERMAL|EFI|MODULES|BINFMT|FHANDLE|INOTIFY|TMPFS|DEVTMPFS|CONFIGFS)" .config || true
 
           miss=0
           for s in M86_BUILTIN_DTB M86_CPU_COORDINATOR M86_CPU_CLOCKS ARM_EXYNOS7420_CPUIDLE \
@@ -74,11 +79,17 @@ jobs:
                    CPU_FREQ PM_DEVFREQ THERMAL EXYNOS_THERMAL CPU_FREQ_THERMAL \
                    MFD_SEC_CORE REGULATOR_S2MPS11 \
                    SERIAL_SAMSUNG SERIAL_SAMSUNG_CONSOLE \
-                   USB_GADGET USB_CONFIGFS USB_DWC3 USB_DWC3_EXYNOS PHY_EXYNOS5_USBDRD \
+                   USB_GADGET USB_CONFIGFS USB_DWC3 USB_DWC3_GADGET USB_DWC3_EXYNOS PHY_EXYNOS5_USBDRD \
                    SCSI_UFSHCD SCSI_UFSHCD_PLATFORM SCSI_UFS_EXYNOS PHY_SAMSUNG_UFS EXT4_FS \
+                   DEVTMPFS CONFIGFS_FS BINFMT_ELF BINFMT_SCRIPT FHANDLE INOTIFY_USER TMPFS_XATTR \
                    BRCMFMAC BRCMFMAC_PCIE; do
             if ! grep -q "^CONFIG_$s=y" .config; then echo "CORE MISSING: $s"; miss=1; fi
           done
+          # Gadget-only DWC3: ensures the port comes up as a peripheral without
+          # relying on the usb-role-switch/extcon path.
+          if grep -q "^CONFIG_USB_DWC3_HOST=y\\|^CONFIG_USB_DWC3_DUAL_ROLE=y" .config; then
+            echo "DWC3 mode is not gadget-only"; miss=1
+          fi
           [ "$miss" = 0 ]
           echo "=== modules check (should be none / irrelevant) ==="
           grep -E "^CONFIG_(M86|ARM_EXYNOS7420|ARM_EXYNOS_BUS|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_DWC3|SCSI_UFS|EXT4_FS|CPU_FREQ|PM_DEVFREQ)=m" .config && exit 1 || true
@@ -94,6 +105,7 @@ jobs:
           printf 'dtb-$(CONFIG_ARCH_EXYNOS) += exynos7420-m86.dtb\n' > arch/arm64/boot/dts/exynos/Makefile
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" dtbs
           grep -a -o "linux,initrd-start\|linux,initrd-end" arch/arm64/boot/dts/exynos/exynos7420-m86.dtb | sort | uniq -c
+          grep -a -q "s3c2410_wdt.tmr_atboot=1 s3c2410_wdt.tmr_margin=30" arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
           ls -l arch/arm64/boot/Image arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
           file arch/arm64/boot/Image
@@ -110,6 +122,8 @@ jobs:
           cp kernel/arch/arm64/boot/Image out/Image-6.6-m86
           cp kernel/arch/arm64/boot/dts/exynos/exynos7420-m86.dtb out/
           cp kernel/System.map kernel/.config out/
+          # upload-artifact v4 excludes dotfiles; keep a visible copy for audit
+          cp kernel/.config out/kernel.config
           cp kernel/include/config/kernel.release out/ 2>/dev/null || true
           cp /tmp/upstream-commit out/COMMIT
           aarch64-linux-gnu-gcc --version | head -1 > out/BUILD-INFO.txt
