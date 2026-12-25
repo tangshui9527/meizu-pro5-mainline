@@ -16,6 +16,7 @@ AGENTS.md
 *.cpio.gz
 
 .DS_Store
+__pycache__/
 
 # Optional per-device Wi-Fi address embedded only into local images.
 /initramfs/etc/pro5-wifi-mac
