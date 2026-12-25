@@ -28,57 +28,49 @@ jobs:
           git rev-parse HEAD
           head -5 Makefile
 
-      - name: Configure m86 kernel
+      - name: Configure m86 kernel (slim headless defconfig)
         run: |
           set -e
           cd kernel
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
-          # EFI must be off: M86_BUILTIN_DTB replaces the firmware DT and the EFI stub edits it
-          scripts/config --disable EFI
-          scripts/config --disable MODULES
-          # m86 / Exynos7420 core
-          scripts/config --enable M86_BUILTIN_DTB
-          scripts/config --enable M86_CPU_COORDINATOR
-          scripts/config --enable M86_CPU_CLOCKS
-          scripts/config --enable ARM_EXYNOS7420_CPUIDLE
-          scripts/config --enable PCI_EXYNOS7420_PRO5_ENUM
-          scripts/config --enable EXYNOS7420_REGULATOR_COUPLER
-          scripts/config --enable EXYNOS7420_DMC
-          scripts/config --enable EXYNOS7420_ERRATUM_CNTVOFF
-          scripts/config --enable M86_BQ27532
-          scripts/config --enable M86_TSU6721
-          scripts/config --enable M86_CWMCU
-          scripts/config --enable CHARGER_BQ25890
-          # WiFi (BCM43455 PCIe)
-          scripts/config --enable BRCMFMAC
-          # USB gadget ECM + UFS + ext4 needed by the headless initramfs
-          scripts/config --enable USB_GADGET
-          scripts/config --enable USB_CONFIGFS
-          scripts/config --enable USB_CONFIGFS_ECM
-          scripts/config --enable USB_DWC3
-          scripts/config --enable USB_DWC3_EXYNOS
-          scripts/config --enable PHY_EXYNOS5_USBDRD
-          scripts/config --enable SCSI_UFSHCD
-          scripts/config --enable SCSI_UFSHCD_PLATFORM
-          scripts/config --enable SCSI_UFS_EXYNOS
-          scripts/config --enable PHY_SAMSUNG_UFS
-          scripts/config --enable EXT4_FS
-          scripts/config --enable SERIAL_SAMSUNG
-          scripts/config --enable SERIAL_SAMSUNG_CONSOLE
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          # Slim config derived from our 7.3 headless defconfig. The upstream
+          # tree ships no m86 defconfig; arm64 defconfig + MODULES=n turned
+          # every =m driver into =y and produced a ~19 min, oversized Image.
+          cp ../.github/configs/pro5_m86_defconfig arch/arm64/configs/pro5_m86_defconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- pro5_m86_defconfig
+
+          # Inline the initrd template the 6.6 m86 initrd importer expects in the
+          # built-in DTB's /chosen. Size must equal the exact ramdisk file in
+          # the Android boot image (out/initramfs/initramfs.cpio.gz = 1932321
+          # bytes, loaded at 0x42000000); the kernel replaces the values with
+          # the firmware FDT's runtime range after checking the size matches.
+          python3 - <<'PY'
+          p = 'arch/arm64/boot/dts/exynos/exynos7420-m86.dts'
+          s = open(p).read()
+          needle = 'stdout-path = "serial0:115200n8";'
+          assert s.count(needle) == 1, 'chosen stdout-path anchor not found'
+          props = ('\n\t\tlinux,initrd-start = <0x0 0x42000000>;'
+                   '\n\t\tlinux,initrd-end = <0x0 0x421d7c21>;')
+          open(p, 'w').write(s.replace(needle, needle + props, 1))
+          PY
 
           echo "=== key config ==="
-          grep -E "^CONFIG_(M86|ARM_EXYNOS7420|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_CONFIGFS|USB_DWC3|PHY_EXYNOS5|SCSI_UFS|PHY_SAMSUNG_UFS|EXT4_FS|EFI|MODULES)" .config || true
+          grep -E "^CONFIG_(M86|ARM_EXYNOS7420|ARM_EXYNOS_BUS|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_CONFIGFS|USB_DWC3|PHY_EXYNOS5|SCSI_UFS|PHY_SAMSUNG_UFS|EXT4_FS|MFD_SEC|REGULATOR_S2MPS11|CPU_FREQ|PM_DEVFREQ|EXYNOS_THERMAL|EFI|MODULES)" .config || true
 
           miss=0
           for s in M86_BUILTIN_DTB M86_CPU_COORDINATOR M86_CPU_CLOCKS ARM_EXYNOS7420_CPUIDLE \
-                   PCI_EXYNOS7420_PRO5_ENUM EXYNOS7420_REGULATOR_COUPLER EXYNOS7420_DMC \
-                   EXYNOS7420_ERRATUM_CNTVOFF SERIAL_SAMSUNG SERIAL_SAMSUNG_CONSOLE \
+                   ARM_EXYNOS_BUS_DEVFREQ EXYNOS7420_DMC EXYNOS7420_REGULATOR_COUPLER \
+                   EXYNOS7420_ERRATUM_CNTVOFF PCI_EXYNOS7420_PRO5_ENUM \
+                   CPU_FREQ PM_DEVFREQ THERMAL EXYNOS_THERMAL CPU_FREQ_THERMAL \
+                   MFD_SEC_CORE REGULATOR_S2MPS11 \
+                   SERIAL_SAMSUNG SERIAL_SAMSUNG_CONSOLE \
                    USB_GADGET USB_CONFIGFS USB_DWC3 USB_DWC3_EXYNOS PHY_EXYNOS5_USBDRD \
-                   SCSI_UFSHCD SCSI_UFSHCD_PLATFORM SCSI_UFS_EXYNOS PHY_SAMSUNG_UFS EXT4_FS; do
+                   SCSI_UFSHCD SCSI_UFSHCD_PLATFORM SCSI_UFS_EXYNOS PHY_SAMSUNG_UFS EXT4_FS \
+                   BRCMFMAC BRCMFMAC_PCIE; do
             if ! grep -q "^CONFIG_$s=y" .config; then echo "CORE MISSING: $s"; miss=1; fi
           done
           [ "$miss" = 0 ]
+          echo "=== modules check (should be none / irrelevant) ==="
+          grep -E "^CONFIG_(M86|ARM_EXYNOS7420|ARM_EXYNOS_BUS|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_DWC3|SCSI_UFS|EXT4_FS|CPU_FREQ|PM_DEVFREQ)=m" .config && exit 1 || true
 
       - name: Build kernel Image
         run: |
@@ -90,11 +82,15 @@ jobs:
           printf 'subdir-y := exynos\n' > arch/arm64/boot/dts/Makefile
           printf 'dtb-$(CONFIG_ARCH_EXYNOS) += exynos7420-m86.dtb\n' > arch/arm64/boot/dts/exynos/Makefile
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" dtbs
+          grep -a -o "linux,initrd-start\|linux,initrd-end" arch/arm64/boot/dts/exynos/exynos7420-m86.dtb | sort | uniq -c
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
           ls -l arch/arm64/boot/Image arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
           file arch/arm64/boot/Image
           nm vmlinux | grep __m86_builtin_dtb
           strings arch/arm64/boot/Image | grep -m1 "Linux version"
+          size=$(wc -c < arch/arm64/boot/Image)
+          echo "Image is $size bytes; bootimg ceiling for our ramdisk is ~23228416"
+          test "$size" -le 23000000
 
       - name: Package artifacts
         run: |
@@ -108,7 +104,7 @@ jobs:
           aarch64-linux-gnu-gcc --version | head -1 > out/BUILD-INFO.txt
           echo "Image bytes: $(wc -c < out/Image-6.6-m86)" >> out/BUILD-INFO.txt
           echo "dtb bytes: $(wc -c < out/exynos7420-m86.dtb)" >> out/BUILD-INFO.txt
-          grep -E "^(CONFIG_M86|CONFIG_ARM_EXYNOS7420|CONFIG_EXYNOS7420|CONFIG_PCI_EXYNOS7420|CONFIG_BRCMFMAC|CONFIG_USB_DWC3|CONFIG_USB_CONFIGFS|CONFIG_SCSI_UFS|CONFIG_EXT4_FS|CONFIG_EFI|CONFIG_MODULES)" out/.config > out/CONFIG-KEY.txt || true
+          grep -E "^(CONFIG_M86|CONFIG_ARM_EXYNOS7420|CONFIG_ARM_EXYNOS_BUS|CONFIG_EXYNOS7420|CONFIG_PCI_EXYNOS7420|CONFIG_BRCMFMAC|CONFIG_USB_DWC3|CONFIG_USB_CONFIGFS|CONFIG_SCSI_UFS|CONFIG_EXT4_FS|CONFIG_CPU_FREQ|CONFIG_PM_DEVFREQ|CONFIG_MFD_SEC|CONFIG_REGULATOR_S2MPS11|CONFIG_EFI|CONFIG_MODULES)" out/.config > out/CONFIG-KEY.txt || true
           (cd out && sha256sum * > SHA256SUMS.txt)
           ls -la out
 

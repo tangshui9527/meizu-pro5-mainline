@@ -1,0 +1,231 @@
+# Meizu Pro 5 (Exynos 7420) headless configuration for meizu-pro5-dev/linux 6.6.
+# Derived from the 7.3 pro5_headless_defconfig; keeps the Image small enough
+# for the 24 MiB bootimg partition (bootloader needs an uncompressed Image).
+#
+# The kernel and the BusyBox initramfs are packed into a boot image whose
+# partition is 24 MiB, and USB network is the only I/O channel the board
+# offers, so everything else that is not needed for that is left out.
+
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_NO_HZ_IDLE=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_CGROUPS=y
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_KALLSYMS=y
+CONFIG_KALLSYMS_ALL=y
+CONFIG_DEBUG_KERNEL=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+CONFIG_SMP=y
+CONFIG_NR_CPUS=8
+CONFIG_HOTPLUG_CPU=y
+
+# Platform. CONFIG_EFI must stay off: with a built-in device tree the blob
+# from the bootloader is replaced, and that is the one the EFI stub edits.
+CONFIG_ARCH_EXYNOS=y
+CONFIG_M86_BUILTIN_DTB=y
+CONFIG_GPIOLIB=y
+# CONFIG_EFI is not set
+# CONFIG_VIRTUALIZATION is not set
+# CONFIG_COMPAT is not set
+CONFIG_PM=y
+CONFIG_PM_GENERIC_DOMAINS=y
+# CONFIG_SUSPEND is not set
+CONFIG_CPU_IDLE=y
+# CONFIG_ARM_PSCI_CPUIDLE is not set
+CONFIG_ARM_EXYNOS7420_CPUIDLE=y
+# CONFIG_KEXEC is not set
+
+# Clock and timer quirks of this SoC
+CONFIG_CLKSRC_EXYNOS_MCT=y
+CONFIG_EXYNOS7420_ERRATUM_CNTVOFF=y
+
+# 6.6 CPU DVFS + devfreq bus scaling (A53/A57, MIF/INT) + TMU thermal
+CONFIG_CPU_FREQ=y
+CONFIG_CPU_FREQ_STAT=y
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+CONFIG_CPU_FREQ_GOV_USERSPACE=y
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE=y
+CONFIG_CPU_FREQ_THERMAL=y
+CONFIG_M86_CPU_COORDINATOR=y
+CONFIG_M86_CPU_CLOCKS=y
+CONFIG_PM_DEVFREQ=y
+CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y
+CONFIG_DEVFREQ_GOV_PERFORMANCE=y
+CONFIG_DEVFREQ_THERMAL=y
+CONFIG_ARM_EXYNOS_BUS_DEVFREQ=y
+CONFIG_EXYNOS7420_DMC=y
+CONFIG_EXYNOS7420_REGULATOR_COUPLER=y
+CONFIG_COMMON_CLK_SAMSUNG=y
+CONFIG_EXYNOS_ARM64_COMMON_CLK=y
+CONFIG_PINCTRL_EXYNOS_ARM64=y
+CONFIG_MFD_SYSCON=y
+CONFIG_EXYNOS_PM_DOMAINS=y
+CONFIG_THERMAL=y
+CONFIG_THERMAL_OF=y
+CONFIG_EXYNOS_THERMAL=y
+# CONFIG_THERMAL_EMULATION is not set
+
+# The other Exynos drivers that default to on have no use here
+# CONFIG_EXYNOS_AUDSS_CLK_CON is not set
+# CONFIG_EXYNOS_CLKOUT is not set
+# CONFIG_EXYNOS_USI is not set
+# CONFIG_EXYNOS_CHIPID is not set
+# CONFIG_PHY_EXYNOS_DP_VIDEO is not set
+# CONFIG_PHY_EXYNOS_MIPI_VIDEO is not set
+# CONFIG_HW_RANDOM is not set
+
+# Restart and power-off through the PMU
+CONFIG_POWER_RESET=y
+CONFIG_POWER_RESET_SYSCON=y
+CONFIG_POWER_RESET_SYSCON_POWEROFF=y
+CONFIG_SYSCON_REBOOT_MODE=y
+
+# Debug UART: not wired to a test point on this board, kept as the console
+# sink so that the same image can be used on one that has it.
+CONFIG_SERIAL_SAMSUNG=y
+CONFIG_SERIAL_SAMSUNG_CONSOLE=y
+CONFIG_SERIAL_EARLYCON=y
+
+# USB device mode: the debug and access channel
+CONFIG_USB_SUPPORT=y
+# CONFIG_USB is not set
+CONFIG_USB_GADGET=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_ECM=y
+CONFIG_USB_CONFIGFS_NCM=y
+CONFIG_USB_CONFIGFS_RNDIS=y
+CONFIG_USB_CONFIGFS_ACM=y
+CONFIG_U_SERIAL_CONSOLE=y
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_EXYNOS=y
+CONFIG_PHY_EXYNOS5_USBDRD=y
+CONFIG_REGULATOR=y
+CONFIG_POWER_SUPPLY=y
+CONFIG_CHARGER_BQ25890=y
+CONFIG_M86_BQ27532=y
+CONFIG_M86_TSU6721=y
+CONFIG_IIO=y
+CONFIG_M86_CWMCU=y
+
+# UFS: the drivers are built in, the controller is disabled in the device
+# tree until USB has been exercised (see docs/tech-debt.md).
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_SCSI_UFSHCD=y
+CONFIG_SCSI_UFSHCD_PLATFORM=y
+CONFIG_SCSI_UFS_EXYNOS=y
+CONFIG_PHY_SAMSUNG_UFS=y
+
+CONFIG_NET=y
+CONFIG_PACKET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_TMPFS=y
+CONFIG_CONFIGFS_FS=y
+
+# Console log that survives a warm reset, for the case where USB never
+# comes up. The stall detectors only report: nothing is allowed to turn a
+# stall into a reset, because that would loop while the image is flashed.
+CONFIG_PSTORE=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_WATCHDOG=y
+CONFIG_S3C2410_WATCHDOG=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=30
+CONFIG_WQ_WATCHDOG=y
+
+CONFIG_MAGIC_SYSRQ=y
+CONFIG_PRINTK_TIME=y
+CONFIG_DEBUG_FS=y
+
+# Filesystems the board needs: the UFS userdata partition is ext4.
+CONFIG_EXT4_FS=y
+
+# A real root filesystem lives in an image file on the userdata partition:
+# loop to mount it, overlay to keep the base image read-only, namespaces for
+# systemd and for chroot-less container work later on.
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_OVERLAY_FS=y
+CONFIG_NAMESPACES=y
+CONFIG_SQUASHFS=y
+
+# PCIe1: BCM43455 Wi-Fi is attached to the Exynos7420 PCIe1 root port. Keep
+# the host available while the first test only enumerates the endpoint. The
+# DesignWare host core selects generic MSI support; brcmfmac PCIe stays off
+# until its ID/firmware match is confirmed on the device.
+CONFIG_PCI=y
+CONFIG_PCI_EXYNOS7420_PRO5_ENUM=y
+
+# dwmmc2 is the TF slot, not Wi-Fi. Its card-detect/pin setup is not yet
+# verified for this board, so it stays disabled during PCIe bring-up.
+CONFIG_REGULATOR_FIXED_VOLTAGE=y
+CONFIG_I2C=y
+CONFIG_I2C_EXYNOS5=y
+CONFIG_MFD_SEC_CORE=y
+CONFIG_REGULATOR_S2MPS11=y
+CONFIG_MMC=y
+CONFIG_MMC_DW=y
+CONFIG_MMC_DW_EXYNOS=y
+
+# Wireless: keep cfg80211 and the Broadcom core built in. The PCIe bus glue
+# stays off until PCI enumeration confirms a mainline-supported chip ID and
+# compatible PCIe firmware is available.
+CONFIG_NETDEVICES=y
+CONFIG_NET_CORE=y
+CONFIG_CFG80211=y
+CONFIG_WLAN_VENDOR_BROADCOM=y
+CONFIG_BRCMFMAC=y
+CONFIG_BRCMFMAC_PCIE=y
+# CONFIG_BRCMFMAC_SDIO is not set
+CONFIG_RFKILL=y
+
+# Containers (Docker): BPF device policy on cgroup v2, memory accounting on
+# cgroup v1 fallback, TUN for slirp4netns, and nftables NAT for bridge networking.
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_MEMCG=y
+CONFIG_CPUSETS=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CGROUP_NET_PRIO=y
+CONFIG_BPF_SYSCALL=y
+CONFIG_CGROUP_BPF=y
+CONFIG_BLK_CGROUP=y
+CONFIG_BLK_DEV_THROTTLING=y
+CONFIG_IOSCHED_BFQ=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_USER_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
+CONFIG_VETH=y
+CONFIG_BRIDGE=y
+CONFIG_TUN=y
+CONFIG_BRIDGE_NETFILTER=y
+CONFIG_NETFILTER=y
+CONFIG_NETFILTER_ADVANCED=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_NAT=y
+CONFIG_NETFILTER_XTABLES=y
+CONFIG_NFT_CT=y
+CONFIG_NFT_COMPAT=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_MASQ=y
+CONFIG_NFT_REJECT=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NF_TABLES_IPV6=y
