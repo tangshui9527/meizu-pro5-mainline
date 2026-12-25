@@ -23,10 +23,21 @@ jobs:
 
       - name: Fetch meizu-pro5-dev/linux 6.6
         run: |
-          git clone --depth 1 https://github.com/meizu-pro5-dev/linux.git kernel
+          set -e
+          UPSTREAM_COMMIT=$(git ls-remote https://github.com/meizu-pro5-dev/linux.git refs/heads/main | awk '{print $1}')
+          echo "upstream main commit: $UPSTREAM_COMMIT"
+          echo "$UPSTREAM_COMMIT" > /tmp/upstream-commit
+          mkdir -p kernel
+          # Tarball from codeload instead of git clone: a shallow clone stalled
+          # for 9+ minutes on the runner once.
+          curl -fL --retry 4 --retry-delay 5 --connect-timeout 30 \
+            https://codeload.github.com/meizu-pro5-dev/linux/tar.gz/refs/heads/main \
+            -o /tmp/linux-main.tar.gz
+          ls -lh /tmp/linux-main.tar.gz
+          tar -xzf /tmp/linux-main.tar.gz --strip-components=1 -C kernel
           cd kernel
-          git rev-parse HEAD
           head -5 Makefile
+          test -f arch/arm64/boot/dts/exynos/exynos7420-m86.dts
 
       - name: Configure m86 kernel (slim headless defconfig)
         run: |
@@ -100,7 +111,7 @@ jobs:
           cp kernel/arch/arm64/boot/dts/exynos/exynos7420-m86.dtb out/
           cp kernel/System.map kernel/.config out/
           cp kernel/include/config/kernel.release out/ 2>/dev/null || true
-          (cd kernel && git rev-parse HEAD) > out/COMMIT
+          cp /tmp/upstream-commit out/COMMIT
           aarch64-linux-gnu-gcc --version | head -1 > out/BUILD-INFO.txt
           echo "Image bytes: $(wc -c < out/Image-6.6-m86)" >> out/BUILD-INFO.txt
           echo "dtb bytes: $(wc -c < out/exynos7420-m86.dtb)" >> out/BUILD-INFO.txt
