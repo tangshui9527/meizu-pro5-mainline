@@ -1,0 +1,114 @@
+name: build-linux66-m86
+
+on:
+  push:
+    branches: [ build-linux66 ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout helper repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev cpio xz-utils
+
+      - name: Fetch meizu-pro5-dev/linux 6.6
+        run: |
+          git clone --depth 1 https://github.com/meizu-pro5-dev/linux.git kernel
+          cd kernel
+          git rev-parse HEAD
+          head -5 Makefile
+
+      - name: Configure m86 kernel
+        run: |
+          set -e
+          cd kernel
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+          # EFI must be off: M86_BUILTIN_DTB replaces the firmware DT and the EFI stub edits it
+          scripts/config --disable EFI
+          scripts/config --disable MODULES
+          # m86 / Exynos7420 core
+          scripts/config --enable M86_BUILTIN_DTB
+          scripts/config --enable M86_CPU_COORDINATOR
+          scripts/config --enable M86_CPU_CLOCKS
+          scripts/config --enable ARM_EXYNOS7420_CPUIDLE
+          scripts/config --enable PCI_EXYNOS7420_PRO5_ENUM
+          scripts/config --enable EXYNOS7420_REGULATOR_COUPLER
+          scripts/config --enable EXYNOS7420_DMC
+          scripts/config --enable EXYNOS7420_ERRATUM_CNTVOFF
+          scripts/config --enable M86_BQ27532
+          scripts/config --enable M86_TSU6721
+          scripts/config --enable M86_CWMCU
+          scripts/config --enable CHARGER_BQ25890
+          # WiFi (BCM43455 PCIe)
+          scripts/config --enable BRCMFMAC
+          # USB gadget ECM + UFS + ext4 needed by the headless initramfs
+          scripts/config --enable USB_GADGET
+          scripts/config --enable USB_CONFIGFS
+          scripts/config --enable USB_CONFIGFS_ECM
+          scripts/config --enable USB_DWC3
+          scripts/config --enable USB_DWC3_EXYNOS
+          scripts/config --enable PHY_EXYNOS5_USBDRD
+          scripts/config --enable SCSI_UFSHCD
+          scripts/config --enable SCSI_UFSHCD_PLATFORM
+          scripts/config --enable SCSI_UFS_EXYNOS
+          scripts/config --enable PHY_SAMSUNG_UFS
+          scripts/config --enable EXT4_FS
+          scripts/config --enable SERIAL_SAMSUNG
+          scripts/config --enable SERIAL_SAMSUNG_CONSOLE
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+
+          echo "=== key config ==="
+          grep -E "^CONFIG_(M86|ARM_EXYNOS7420|EXYNOS7420|PCI_EXYNOS7420|BRCMFMAC|USB_GADGET|USB_CONFIGFS|USB_DWC3|PHY_EXYNOS5|SCSI_UFS|PHY_SAMSUNG_UFS|EXT4_FS|EFI|MODULES)" .config || true
+
+          miss=0
+          for s in M86_BUILTIN_DTB M86_CPU_COORDINATOR M86_CPU_CLOCKS ARM_EXYNOS7420_CPUIDLE \
+                   PCI_EXYNOS7420_PRO5_ENUM EXYNOS7420_REGULATOR_COUPLER EXYNOS7420_DMC \
+                   EXYNOS7420_ERRATUM_CNTVOFF SERIAL_SAMSUNG SERIAL_SAMSUNG_CONSOLE \
+                   USB_GADGET USB_CONFIGFS USB_DWC3 USB_DWC3_EXYNOS PHY_EXYNOS5_USBDRD \
+                   SCSI_UFSHCD SCSI_UFSHCD_PLATFORM SCSI_UFS_EXYNOS PHY_SAMSUNG_UFS EXT4_FS; do
+            if ! grep -q "^CONFIG_$s=y" .config; then echo "CORE MISSING: $s"; miss=1; fi
+          done
+          [ "$miss" = 0 ]
+
+      - name: Build kernel Image
+        run: |
+          set -e
+          cd kernel
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
+          ls -l arch/arm64/boot/Image arch/arm64/boot/dts/exynos/exynos7420-m86.dtb
+          file arch/arm64/boot/Image
+          nm vmlinux | grep __m86_builtin_dtb
+          strings arch/arm64/boot/Image | grep -m1 "Linux version"
+
+      - name: Package artifacts
+        run: |
+          set -e
+          mkdir -p out
+          cp kernel/arch/arm64/boot/Image out/Image-6.6-m86
+          cp kernel/arch/arm64/boot/dts/exynos/exynos7420-m86.dtb out/
+          cp kernel/System.map kernel/.config out/
+          cp kernel/include/config/kernel.release out/ 2>/dev/null || true
+          (cd kernel && git rev-parse HEAD) > out/COMMIT
+          aarch64-linux-gnu-gcc --version | head -1 > out/BUILD-INFO.txt
+          echo "Image bytes: $(wc -c < out/Image-6.6-m86)" >> out/BUILD-INFO.txt
+          echo "dtb bytes: $(wc -c < out/exynos7420-m86.dtb)" >> out/BUILD-INFO.txt
+          grep -E "^(CONFIG_M86|CONFIG_ARM_EXYNOS7420|CONFIG_EXYNOS7420|CONFIG_PCI_EXYNOS7420|CONFIG_BRCMFMAC|CONFIG_USB_DWC3|CONFIG_USB_CONFIGFS|CONFIG_SCSI_UFS|CONFIG_EXT4_FS|CONFIG_EFI|CONFIG_MODULES)" out/.config > out/CONFIG-KEY.txt || true
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          ls -la out
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pro5-linux66-kernel
+          path: out/
+          retention-days: 30
