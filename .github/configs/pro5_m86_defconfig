@@ -25,6 +25,7 @@ CONFIG_HOTPLUG_CPU=y
 # Platform. CONFIG_EFI must stay off: with a built-in device tree the blob
 # from the bootloader is replaced, and that is the one the EFI stub edits.
 CONFIG_ARCH_EXYNOS=y
+CONFIG_SOC_SAMSUNG=y
 CONFIG_M86_BUILTIN_DTB=y
 CONFIG_GPIOLIB=y
 # CONFIG_EFI is not set
@@ -75,7 +76,7 @@ CONFIG_EXYNOS_THERMAL=y
 # CONFIG_EXYNOS_AUDSS_CLK_CON is not set
 # CONFIG_EXYNOS_CLKOUT is not set
 # CONFIG_EXYNOS_USI is not set
-# CONFIG_EXYNOS_CHIPID is not set
+CONFIG_EXYNOS_CHIPID=y
 # CONFIG_PHY_EXYNOS_DP_VIDEO is not set
 # CONFIG_PHY_EXYNOS_MIPI_VIDEO is not set
 # CONFIG_HW_RANDOM is not set
